@@ -1,6 +1,7 @@
 import { TimeSlot, Column, timeSlots, columns, days, Schedule } from '../../constants';
 import { ExtendedDispatcher } from '../../appTypes';
 import { ScheduleDay } from '../solverTypes';
+import { buildDispatcherLookup, type DispatcherLookup } from '../../utils/dispatcherLookup';
 
 /**
  * Creates a deep clone of a schedule day without using JSON methods
@@ -53,16 +54,17 @@ export function findDispatcherByIdentifier(
 export function countSlotsPerDispatcher(
   scheduleDay: ScheduleDay,
   dispatchers: ExtendedDispatcher[],
+  lookup?: DispatcherLookup
 ): Record<string, number> {
   const counts: Record<string, number> = {};
+  const map = (lookup ?? buildDispatcherLookup(dispatchers)).byIdentifier;
 
   timeSlots.forEach((slot) => {
     columns.forEach((col) => {
       const identifier = scheduleDay[slot][col];
       if (identifier) {
-        // Count only the trainer for composite values
-        const base = identifier.includes('/') ? identifier.split('/')[0].trim() : identifier;
-        const dispatcher = findDispatcherByIdentifier(base, dispatchers);
+        const base = identifier.includes('/') ? identifier.split('/')[0].trim() : identifier.trim();
+        const dispatcher = map.get(base);
         if (dispatcher) {
           counts[dispatcher.id] = (counts[dispatcher.id] || 0) + 1;
         }
@@ -128,21 +130,28 @@ export function normalizeIdentifierToId(identifier: string, dispatchers: Extende
 }
 
 /**
+ * Converts all cell values in a day to canonical IDs in place.
+ */
+export function normalizeScheduleDayToIdsInPlace(day: ScheduleDay, lookup: DispatcherLookup): void {
+  const map = lookup.byIdentifier;
+  timeSlots.forEach((slot) => {
+    columns.forEach((col) => {
+      const val = day[slot][col];
+      if (!val) return;
+      const parts = val.split('/').map((p) => p.trim()).filter(Boolean);
+      if (parts.length === 0) return;
+      day[slot][col] = parts.map((p) => map.get(p)?.id ?? p).join('/');
+    });
+  });
+}
+
+/**
  * Converts all cell values in a day to canonical IDs when possible.
  * Preserves composite values by converting each participant.
  */
 export function normalizeScheduleDayToIds(day: ScheduleDay, dispatchers: ExtendedDispatcher[]): ScheduleDay {
   const normalized = cloneScheduleDay(day);
-  timeSlots.forEach(slot => {
-    columns.forEach(col => {
-      const val = normalized[slot][col];
-      if (!val) return;
-      const parts = val.split('/').map(p => p.trim()).filter(Boolean);
-      if (parts.length === 0) return;
-      const normalizedParts = parts.map(p => normalizeIdentifierToId(p, dispatchers));
-      normalized[slot][col] = normalizedParts.join('/');
-    });
-  });
+  normalizeScheduleDayToIdsInPlace(normalized, buildDispatcherLookup(dispatchers));
   return normalized;
 }
 

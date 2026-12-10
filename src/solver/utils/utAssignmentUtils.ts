@@ -1,7 +1,8 @@
-import { Day, TimeSlot, timeSlots } from '../../constants';
-import { ExtendedDispatcher, extractBadgeNumber } from '../../appTypes';
+import { Day, days, TimeSlot, timeSlots } from '../../constants';
+import { ExtendedDispatcher } from '../../appTypes';
+import { getSeniorityRank } from '../../utils/dispatcherLookup';
 import { ScheduleDay } from '../solverTypes';
-import { getEligibleSlots, SHIFT_SLOTS } from './shiftUtils';
+import { getEligibleSlots, isEligibleOnDayForSlot, isSlotInShift } from './shiftUtils';
 import { isDispatcherInTimeslot } from './scheduleOps';
 
 // Debug logging toggle for UT assignment
@@ -9,204 +10,207 @@ const DEBUG = false;
 const log = (...args: unknown[]) => { if (DEBUG) console.log(...args); };
 const warn = (...args: unknown[]) => { if (DEBUG) console.warn(...args); };
 
-// Seniority sort key (lower value = higher seniority)
-function getSenioritySortKey(d: ExtendedDispatcher): number {
-  const s = d.seniority;
-  if (typeof s === 'number' && !Number.isNaN(s)) return s;
-  if (typeof d.badgeNumber === 'number' && !Number.isNaN(d.badgeNumber)) return d.badgeNumber;
-  const raw: unknown = (d as unknown as { badgeNumber?: unknown }).badgeNumber;
-  if (typeof raw === 'string') {
-    const m = raw.match(/\d+/);
-    if (m) return parseInt(m[0], 10);
-  }
-  return extractBadgeNumber(d.id);
+interface UtSlotRef {
+  key: string;
+  day: Day;
+  slot: TimeSlot;
+}
+
+function makeSlotKey(day: Day, slot: TimeSlot): string {
+  return `${day}|${slot}`;
+}
+
+function isDispatcherEligibleForUtSlot(
+  dispatcher: ExtendedDispatcher,
+  weekSchedule: Record<Day, ScheduleDay>,
+  day: Day,
+  slot: TimeSlot
+): boolean {
+  const daySchedule = weekSchedule[day];
+  if (!daySchedule) return false;
+  if (!isSlotInShift(dispatcher, slot)) return false;
+  if (!isEligibleOnDayForSlot(dispatcher, day, slot)) return false;
+  if (isDispatcherInTimeslot(dispatcher.id, daySchedule, slot)) return false;
+  return true;
 }
 
 /**
- * Assigns exactly one UT slot per dispatcher per work week
- * This is called after all regular scheduling is complete
+ * Assigns at least one UT slot per eligible dispatcher per work week using
+ * seniority-ordered maximum bipartite matching (augmenting paths), then
+ * distributes remaining UT slots fairly to volunteers.
  */
 export function assignUTSlots(
   weekSchedule: Record<Day, ScheduleDay>,
-  dispatchers: ExtendedDispatcher[]
+  dispatchers: ExtendedDispatcher[],
+  lockedUtSlots: ReadonlySet<string> = new Set()
 ): void {
   log('[UT Assignment] Starting UT slot assignment for the week');
-  
+
   // Track UT assignments per dispatcher
-  const utAssignments: Map<string, number> = new Map();
+  const utAssignments = new Map<string, number>();
+
   // Map any identifier (id or name) to canonical id
   const idByAny = new Map<string, string>();
-  dispatchers.forEach(d => {
-    if (d.id) idByAny.set(d.id, d.id);
+  dispatchers.forEach((d) => {
     if (d.name) idByAny.set(d.name, d.id);
   });
-  
-  // Count existing UT assignments
-  Object.entries(weekSchedule).forEach(([, daySchedule]) => {
-    timeSlots.forEach(slot => {
+  dispatchers.forEach((d) => {
+    if (d.id) idByAny.set(d.id, d.id);
+  });
+
+  // Count existing (pre-locked) UT assignments
+  const dayUtCounts: Record<Day, number> = {} as Record<Day, number>;
+  days.forEach((day) => {
+    dayUtCounts[day] = 0;
+    const daySchedule = weekSchedule[day];
+    if (!daySchedule) return;
+    timeSlots.forEach((slot) => {
       const utAssignee = daySchedule[slot]['UT'];
-      if (utAssignee) {
-        const key = idByAny.get(utAssignee.trim()) || utAssignee.trim();
-        const count = utAssignments.get(key) || 0;
-        utAssignments.set(key, count + 1);
-      }
+      if (!utAssignee || !utAssignee.trim()) return;
+      dayUtCounts[day]++;
+      const base = utAssignee.includes('/') ? utAssignee.split('/')[0].trim() : utAssignee.trim();
+      const key = idByAny.get(base) || base;
+      utAssignments.set(key, (utAssignments.get(key) || 0) + 1);
     });
   });
-  
-  // Sort dispatchers by seniority for UT assignment priority
+
+  // Eligible dispatchers sorted by seniority (lower rank = more senior)
   const sortedDispatchers = [...dispatchers]
-    .filter(d => d.workDays && d.workDays.length > 0 && !d.excludeFromAutoSchedule && !(d.isTrainee || d.traineeOf)) // Exclude trainees entirely
-    .sort((a, b) => getSenioritySortKey(a) - getSenioritySortKey(b));
-  
-  // Assign exactly one UT slot to each dispatcher
-  assignPrimaryUTSlots(weekSchedule, sortedDispatchers, utAssignments);
-  
-  // Verify all dispatchers got their UT slot
-  const missingUT = sortedDispatchers.filter(d => (utAssignments.get(d.id) || 0) === 0);
-  if (missingUT.length > 0) {
-    warn(`[UT Assignment] ${missingUT.length} dispatchers did not receive a UT slot. Attempting fallback assignment.`);
-    assignFallbackUTSlots(weekSchedule, missingUT, utAssignments);
-  }
-  
-  // Assign extra UT slots to volunteers
+    .filter((d) => !d.excludeFromAutoSchedule && !(d.isTrainee || d.traineeOf))
+    .sort((a, b) => getSeniorityRank(a) - getSeniorityRank(b));
+
+  // Assign one UT slot to every eligible dispatcher who doesn't already have one
+  assignPrimaryUTSlots(weekSchedule, sortedDispatchers, utAssignments, dayUtCounts, lockedUtSlots);
+
+  // Assign remaining open UT slots fairly to volunteers
   assignExtraUTSlots(weekSchedule, sortedDispatchers, utAssignments);
-  
+
   log('[UT Assignment] UT slot assignment complete');
 }
 
 /**
- * Assigns primary UT slots (one per dispatcher)
+ * Assigns primary UT slots (one per dispatcher) using seniority-ordered augmenting paths.
+ * Senior dispatchers get first pick of open slots; when a junior dispatcher has no directly
+ * open slot, an augmenting path shifts movable primary assignments so everyone who can
+ * receive a UT slot gets one without touching pre-locked UT cells.
  */
 function assignPrimaryUTSlots(
   weekSchedule: Record<Day, ScheduleDay>,
   sortedDispatchers: ExtendedDispatcher[],
-  utAssignments: Map<string, number>
+  utAssignments: Map<string, number>,
+  dayUtCounts: Record<Day, number>,
+  lockedUtSlots: ReadonlySet<string>
 ): void {
-  for (const dispatcher of sortedDispatchers) {
-    const dispatcherKey = dispatcher.id;
-    const currentUTCount = utAssignments.get(dispatcherKey) || 0;
-    
-    if (currentUTCount === 0) {
-      // Find the first available UT slot on any of their work days
-      let assigned = false;
-      
-      for (const workDay of dispatcher.workDays || []) {
-        if (assigned) break;
-        
-        const daySchedule = weekSchedule[workDay as Day];
-        if (!daySchedule) continue;
-        
-        // Get eligible slots based on their shift
-        const eligibleSlots = getEligibleSlots(dispatcher);
-        
-        for (const slot of eligibleSlots) {
-          if (daySchedule[slot]['UT'] === '' && !isDispatcherInTimeslot(dispatcherKey, daySchedule, slot)) {
-            // Assign the UT slot
-            daySchedule[slot]['UT'] = dispatcherKey;
-            utAssignments.set(dispatcherKey, 1);
-            assigned = true;
-            log(`[UT Assignment] Assigned ${dispatcherKey} to UT on ${workDay} ${slot}`);
-            break;
-          }
-        }
-      }
-      
-      if (!assigned) {
-        warn(`[UT Assignment] Could not assign UT slot to ${dispatcherKey} - no available slots`);
-      }
+  const byId = new Map<string, ExtendedDispatcher>(sortedDispatchers.map((d) => [d.id, d]));
+
+  // Build list of all non-locked UT slots across the week
+  const allOpenUtSlots: UtSlotRef[] = [];
+  for (const day of days) {
+    const daySchedule = weekSchedule[day];
+    if (!daySchedule) continue;
+    for (const slot of timeSlots) {
+      const key = makeSlotKey(day, slot);
+      if (lockedUtSlots.has(key)) continue;
+      if (daySchedule[slot]['UT'] && daySchedule[slot]['UT'].trim().length > 0) continue;
+      allOpenUtSlots.push({ key, day, slot });
     }
   }
-}
 
-/**
- * Assigns extra UT slots to volunteers
- */
-/**
- * Fallback UT slot assignment for dispatchers who didn't get a slot in the first pass
- */
-function assignFallbackUTSlots(
-  weekSchedule: Record<Day, ScheduleDay>,
-  missingDispatchers: ExtendedDispatcher[],
-  utAssignments: Map<string, number>
-): void {
-  // Collect all empty UT slots across the week
-  const emptySlots: Array<{ day: Day; slot: TimeSlot }> = [];
-  Object.entries(weekSchedule).forEach(([dayName, daySchedule]) => {
-    timeSlots.forEach(slot => {
-      if (daySchedule[slot]['UT'] === '') {
-        emptySlots.push({ day: dayName as Day, slot });
-      }
-    });
-  });
+  // Precompute candidate UT slots for each unmatched dispatcher (ignoring current UT occupant,
+  // since augmenting paths only move primary UT assignments and never double-book radio slots).
+  const candidateSlotsByDispatcher = new Map<string, UtSlotRef[]>();
+  const unmatched = sortedDispatchers.filter((d) => (utAssignments.get(d.id) || 0) === 0);
 
-  if (emptySlots.length === 0) {
-    warn('[UT Assignment] No empty UT slots available for fallback assignment');
-    return;
+  for (const dispatcher of unmatched) {
+    const eligibleSlotOrder = new Map(getEligibleSlots(dispatcher).map((s, idx) => [s, idx]));
+    const candidates = allOpenUtSlots
+      .filter(({ day, slot }) => isDispatcherEligibleForUtSlot(dispatcher, weekSchedule, day, slot))
+      .sort((a, b) => {
+        const dayDiff = days.indexOf(a.day) - days.indexOf(b.day);
+        if (dayDiff !== 0) return dayDiff;
+        return (eligibleSlotOrder.get(a.slot) ?? 99) - (eligibleSlotOrder.get(b.slot) ?? 99);
+      });
+    candidateSlotsByDispatcher.set(dispatcher.id, candidates);
   }
 
-  // Sort dispatchers by seniority (should already be sorted, but just to be safe)
-  const sortedMissing = [...missingDispatchers].sort((a, b) => getSenioritySortKey(a) - getSenioritySortKey(b));
+  // Bipartite matching state: slotKey -> assigned dispatcherId
+  const slotOwner = new Map<string, string>();
+  const slotRefByKey = new Map<string, UtSlotRef>(allOpenUtSlots.map((s) => [s.key, s]));
 
-  // Try to assign one UT slot to each missing dispatcher
-  for (const dispatcher of sortedMissing) {
-    const dispatcherKey = dispatcher.id;
-    
-    // Find first available slot that matches their work days and shift
-    const slotIndex = emptySlots.findIndex(({ day, slot }) => {
-      // Check if dispatcher works this day
-      if (dispatcher.workDays && dispatcher.workDays.length > 0 && !dispatcher.workDays.includes(day)) {
-        return false;
+  // Augmenting path DFS (Kuhn's algorithm)
+  const tryAugment = (dispatcherId: string, visitedSlots: Set<string>): boolean => {
+    const candidates = candidateSlotsByDispatcher.get(dispatcherId) || [];
+    for (const cand of candidates) {
+      if (visitedSlots.has(cand.key)) continue;
+      visitedSlots.add(cand.key);
+
+      const currentOwner = slotOwner.get(cand.key);
+      if (!currentOwner || tryAugment(currentOwner, visitedSlots)) {
+        slotOwner.set(cand.key, dispatcherId);
+        return true;
       }
-      
-      // Check if slot is in their shift
-      if (dispatcher.shift) {
-        const shiftSlots = SHIFT_SLOTS[dispatcher.shift] || [];
-        if (!shiftSlots.includes(slot)) {
-          return false;
-        }
-      }
-      
-      // Avoid double-booking: ensure the dispatcher isn't already assigned in this slot
-      const daySchedule = weekSchedule[day];
-      if (!daySchedule) return false;
-      if (isDispatcherInTimeslot(dispatcherKey, daySchedule, slot)) return false;
-      return true;
-    });
-    
-    if (slotIndex !== -1) {
-      const { day, slot } = emptySlots[slotIndex];
-      const daySchedule = weekSchedule[day];
-      if (isDispatcherInTimeslot(dispatcherKey, daySchedule, slot)) {
-        warn(`[UT Assignment] Attempted to double-book ${dispatcherKey} in ${day} ${slot}`);
-        continue;
-      }
-      daySchedule[slot]['UT'] = dispatcherKey;
-      utAssignments.set(dispatcherKey, 1);
-      log(`[UT Assignment] Fallback assigned ${dispatcherKey} to UT on ${day} ${slot}`);
-      emptySlots.splice(slotIndex, 1); // Remove assigned slot
+    }
+    return false;
+  };
+
+  for (const dispatcher of unmatched) {
+    const candidates = candidateSlotsByDispatcher.get(dispatcher.id) || [];
+    if (candidates.length === 0) {
+      warn(`[UT Assignment] Could not assign UT slot to ${dispatcher.id} - no eligible slots`);
+      continue;
+    }
+
+    // Fast path: pick a directly-free slot, preferring days with fewer UT assignments so far
+    const directFree = candidates
+      .filter((c) => !slotOwner.has(c.key))
+      .sort((a, b) => (dayUtCounts[a.day] || 0) - (dayUtCounts[b.day] || 0));
+
+    if (directFree.length > 0) {
+      const chosen = directFree[0];
+      slotOwner.set(chosen.key, dispatcher.id);
+      dayUtCounts[chosen.day] = (dayUtCounts[chosen.day] || 0) + 1;
+      continue;
+    }
+
+    // Augmenting path: shift movable UT assignments to accommodate this dispatcher
+    const visited = new Set<string>();
+    if (tryAugment(dispatcher.id, visited)) {
+      // Recount dayUtCounts isn't strictly necessary, just keep going
+      log(`[UT Assignment] Assigned ${dispatcher.id} via augmenting path`);
     } else {
-      warn(`[UT Assignment] Could not assign fallback UT slot to ${dispatcherKey} - no suitable slots`);
+      warn(`[UT Assignment] Could not assign UT slot to ${dispatcher.id} - no augmenting path found`);
     }
+  }
+
+  // Commit matched primary UT assignments to the schedule
+  for (const [slotKey, dispatcherId] of slotOwner.entries()) {
+    const ref = slotRefByKey.get(slotKey);
+    if (!ref || !byId.has(dispatcherId)) continue;
+    weekSchedule[ref.day][ref.slot]['UT'] = dispatcherId;
+    utAssignments.set(dispatcherId, (utAssignments.get(dispatcherId) || 0) + 1);
+    log(`[UT Assignment] Assigned ${dispatcherId} to UT on ${ref.day} ${ref.slot}`);
   }
 }
 
 /**
- * Assigns extra UT slots to volunteers
+ * Assigns remaining empty UT slots fairly to volunteers (fewest UT slots first, tie-broken by seniority).
+ * Never aborts early if an individual slot has no eligible volunteer.
  */
 function assignExtraUTSlots(
   weekSchedule: Record<Day, ScheduleDay>,
   sortedDispatchers: ExtendedDispatcher[],
   utAssignments: Map<string, number>
 ): void {
-  // Collect remaining empty UT slots across the week
-  const remainingSlots: Array<{ day: Day; slot: TimeSlot }> = [];
-  Object.entries(weekSchedule).forEach(([dayName, daySchedule]) => {
-    timeSlots.forEach(slot => {
-      if (daySchedule[slot]['UT'] === '') {
-        remainingSlots.push({ day: dayName as Day, slot });
+  const remainingSlots: UtSlotRef[] = [];
+  for (const day of days) {
+    const daySchedule = weekSchedule[day];
+    if (!daySchedule) continue;
+    for (const slot of timeSlots) {
+      if (!daySchedule[slot]['UT'] || daySchedule[slot]['UT'].trim().length === 0) {
+        remainingSlots.push({ key: makeSlotKey(day, slot), day, slot });
       }
-    });
-  });
+    }
+  }
 
   if (remainingSlots.length === 0) {
     log('[UT Assignment] No remaining UT slots to assign');
@@ -215,59 +219,41 @@ function assignExtraUTSlots(
 
   log(`[UT Assignment] ${remainingSlots.length} unfilled UT slots remain – assigning to volunteers`);
 
-  // Dispatchers who volunteered for extra UT, sorted by seniority
-  const extraUtDispatchers = sortedDispatchers.filter(d => d.wantsExtraUtility);
-
+  // Dispatchers who volunteered for extra UT (already sorted by seniority)
+  const extraUtDispatchers = sortedDispatchers.filter((d) => d.wantsExtraUtility);
   if (extraUtDispatchers.length === 0) {
     log('[UT Assignment] No volunteers for extra UT slots');
     return;
   }
 
-  let slotIndex = 0;
-  // Iterate through dispatchers in seniority order, cycling until no slots remain or no assignment possible
-  outer: while (slotIndex < remainingSlots.length) {
-    let progress = false;
+  let unfilled = 0;
+  for (const { day, slot } of remainingSlots) {
+    const daySchedule = weekSchedule[day];
+    if (!daySchedule) continue;
+
+    // Pick eligible volunteer with the fewest UT slots so far (tie-break by seniority order)
+    let bestVolunteer: ExtendedDispatcher | null = null;
+    let bestCount = Number.POSITIVE_INFINITY;
 
     for (const dispatcher of extraUtDispatchers) {
-      if (slotIndex >= remainingSlots.length) break outer;
-
-      const { day, slot } = remainingSlots[slotIndex];
-      const daySchedule = weekSchedule[day];
-      if (!daySchedule) continue;
-
-      // Skip if dispatcher not working on that day
-      if (dispatcher.workDays && dispatcher.workDays.length > 0 && !dispatcher.workDays.includes(day)) {
-        continue;
+      if (!isDispatcherEligibleForUtSlot(dispatcher, weekSchedule, day, slot)) continue;
+      const count = utAssignments.get(dispatcher.id) || 0;
+      if (count < bestCount) {
+        bestCount = count;
+        bestVolunteer = dispatcher;
       }
-
-      // Respect shift when possible
-      if (dispatcher.shift && !SHIFT_SLOTS[dispatcher.shift]?.includes(slot)) {
-        continue;
-      }
-
-      // Avoid double-booking: ensure the dispatcher isn't already assigned in this slot
-      const dispatcherKey = dispatcher.id;
-      if (isDispatcherInTimeslot(dispatcherKey, daySchedule, slot)) {
-        continue;
-      }
-
-      daySchedule[slot]['UT'] = dispatcherKey;
-      const prev = utAssignments.get(dispatcherKey) || 0;
-      utAssignments.set(dispatcherKey, prev + 1);
-      console.log(`[UT Assignment] Assigned EXTRA UT to ${dispatcher.id} on ${day} ${slot}`);
-      slotIndex++;
-      progress = true;
     }
 
-    // If no assignment was made in an iteration, break to avoid infinite loop
-    if (!progress) {
-      warn('[UT Assignment] Unable to fill remaining UT slots with available volunteers');
-      break;
+    if (bestVolunteer) {
+      daySchedule[slot]['UT'] = bestVolunteer.id;
+      utAssignments.set(bestVolunteer.id, bestCount + 1);
+      log(`[UT Assignment] Assigned EXTRA UT to ${bestVolunteer.id} on ${day} ${slot}`);
+    } else {
+      unfilled++;
     }
   }
-}
 
-/**
- * Counts UT assignments for a dispatcher across the week
- */
-// Removed unused: countUTAssignments, getUTAssignments
+  if (unfilled > 0) {
+    warn(`[UT Assignment] ${unfilled} UT slot(s) had no eligible volunteer`);
+  }
+}

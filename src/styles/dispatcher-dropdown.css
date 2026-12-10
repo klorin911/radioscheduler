@@ -1,108 +1,138 @@
 .dispatcher-dropdown {
   position: relative;
-  display: inline-block;
-  width: 90px;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .dropdown-button {
   width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  height: 100%;
+  min-height: var(--row-schedule);
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
-  font-size: 12px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.2;
   cursor: pointer;
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   text-align: left;
-  border-radius: var(--radius-sm);
+  transition: background-color 0.1s ease;
 }
 
-.dropdown-button.filled {
-  background: rgba(59, 130, 246, 0.12);
-  border-color: rgba(59, 130, 246, 0.35);
-}
-
-.dropdown-button.filled:hover {
-  background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(59, 130, 246, 0.5);
-}
-
-.dropdown-button.empty {
-  background-color: var(--surface);
-  border-color: var(--border);
-}
-
-/* Validation states applied via parent container className */
-.dispatcher-dropdown.error .dropdown-button {
-  background: rgba(239, 68, 68, 0.15) !important;
-  border-color: rgba(239, 68, 68, 0.5) !important;
-  color: var(--text) !important;
-}
-.dispatcher-dropdown.error .dropdown-button:hover {
-  background: rgba(239, 68, 68, 0.22) !important;
-  border-color: rgba(239, 68, 68, 0.65) !important;
-}
-
-.dispatcher-dropdown.warning .dropdown-button {
-  background: rgba(245, 158, 11, 0.15) !important;
-  border-color: rgba(245, 158, 11, 0.5) !important;
-  color: var(--text) !important;
-}
-.dispatcher-dropdown.warning .dropdown-button:hover {
-  background: rgba(245, 158, 11, 0.22) !important;
-  border-color: rgba(245, 158, 11, 0.65) !important;
+.dropdown-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dropdown-arrow {
-  font-size: 10px;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--muted);
-  margin-left: 4px;
+  opacity: 0;
+  transition: opacity 0.1s ease;
 }
 
+.dropdown-button:hover:not(:disabled),
+.dropdown-button.open {
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+
+.dropdown-button:hover:not(:disabled) .dropdown-arrow,
+.dropdown-button:focus-visible .dropdown-arrow,
+.dropdown-button.open .dropdown-arrow {
+  opacity: 0.78;
+}
+
+.dropdown-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  z-index: 2;
+}
+
+.dropdown-button.filled {
+  color: var(--text);
+}
+
+.dropdown-button.empty {
+  color: var(--muted);
+}
+
+/* Validation states: subtle tint + inset hairline */
+.dispatcher-dropdown.error .dropdown-button {
+  background: rgba(239, 68, 68, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.5);
+  color: #fecaca;
+}
+
+.dispatcher-dropdown.error .dropdown-button:hover:not(:disabled),
+.dispatcher-dropdown.error .dropdown-button.open {
+  background: rgba(239, 68, 68, 0.22);
+}
+
+.dispatcher-dropdown.warning .dropdown-button {
+  background: rgba(245, 158, 11, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.dispatcher-dropdown.warning .dropdown-button:hover:not(:disabled),
+.dispatcher-dropdown.warning .dropdown-button.open {
+  background: rgba(245, 158, 11, 0.2);
+}
+
+/* Disabled cell */
+.dropdown-button.disabled,
+.dispatcher-dropdown.disabled .dropdown-button {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.dispatcher-dropdown.disabled .dropdown-arrow {
+  opacity: 0 !important;
+}
+
+/* Portal options overlay */
 .dropdown-options {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  background: #1f1f1f;
-  border: 1px solid var(--border);
-  border-top: 1px solid var(--border);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  margin-top: 3px;
-  max-height: 200px;
   overflow-y: auto;
-  z-index: 1000;
   box-shadow: var(--shadow-soft);
+  padding: 2px 0;
 }
 
 .dropdown-option {
-  padding: 6px 8px;
+  padding: 6px 10px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
-  border-bottom: 1px solid var(--border);
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: background-color 0.08s ease;
 }
 
-.dropdown-option:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-/* Keyboard highlight state (ArrowUp/ArrowDown) */
+.dropdown-option:hover,
 .dropdown-option.highlighted {
-  background: rgba(255, 255, 255, 0.06);
-  border-left: 2px solid rgba(59, 130, 246, 0.45);
+  background: var(--surface-2);
 }
 
 .dropdown-option.selected {
-  background: rgba(59, 130, 246, 0.12);
-  border-left: 2px solid rgba(59, 130, 246, 0.6);
-}
-
-.dropdown-option:last-child {
-  border-bottom: none;
+  background: rgba(59, 130, 246, 0.18);
+  color: #ffffff;
 }
 
 .dropdown-option span {
@@ -113,75 +143,10 @@
 }
 
 .dropdown-option.disabled {
-  opacity: 0.5;
+  color: var(--muted);
   cursor: default;
 }
 
 .dropdown-option.disabled:hover {
-  background-color: transparent;
-}
-
-/* --- Accessibility & contrast overrides for Dispatcher Dropdown ---
-   Aligned with the neutral gray theme while preserving readability.
-   - Primary text: var(--text) (#e5e5e5)
-   - Secondary text: var(--muted) (#888888)
-   - Subtle text-shadow for thin text on dark surfaces.
-*/
-
-/* Ensure primary dropdown text is readable */
-.dispatcher-dropdown,
-.dropdown-button,
-.dropdown-option,
-.dropdown-option span {
-  color: var(--text) !important;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.5);
-}
-
-/* Make dropdown button labels slightly brighter for contrast on tinted backgrounds */
-.dropdown-button,
-.dropdown-button.filled,
-.dropdown-button.empty {
-  color: #f5f5f5 !important;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.5);
-}
-
-/* Keep the arrow and tiny secondary text toned down but legible */
-.dropdown-arrow {
-  color: var(--muted) !important;
-  text-shadow: none;
-}
-
-/* Dropdown options: primary text readable, selected state preserved */
-.dropdown-option {
-  color: var(--text) !important;
   background: transparent;
 }
-
-/* Hover and selected states keep sufficient contrast while preserving visual affordance */
-.dropdown-option:hover {
-  background: rgba(255,255,255,0.04);
-}
-.dropdown-option.highlighted {
-  background: rgba(255,255,255,0.06);
-  border-left: 2px solid rgba(59, 130, 246, 0.45);
-}
-.dropdown-option.selected {
-  background: rgba(59, 130, 246, 0.12);
-  border-left: 2px solid rgba(59, 130, 246, 0.6);
-  color: #f5f5f5 !important;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.5);
-}
-
-/* Disabled options remain visibly subdued but legible */
-.dropdown-option.disabled {
-  color: var(--muted) !important;
-  opacity: 0.9;
-  text-shadow: none;
-}
-
-/* Slightly semi-opaque overlay for options area to isolate text from very busy backgrounds */
-.dropdown-options {
-  background: #1f1f1f;
-}
-
-/* End of Dispatcher Dropdown accessibility overrides */

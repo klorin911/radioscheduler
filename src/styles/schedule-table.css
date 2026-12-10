@@ -1,165 +1,150 @@
 .schedule-table-wrapper {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .schedule-print-title {
   display: none;
 }
 
-.daily-counts-summary {
-  padding: 8px 0;
-}
-
-.daily-counts-summary strong {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--text);
-  font-weight: 600;
-  font-size: 0.95rem;
-}
-
-.counts-container {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
-}
-
-.counts-group {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.03);
-  font-size: 0.85rem;
-  line-height: 1.4;
-}
-
-.counts-group-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-  font-weight: 600;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
-.counts-group-heading {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.counts-group-total {
-  flex-shrink: 0;
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 600;
-}
-
-.counts-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-.counts-dot--zero { background: #ef4444; }
-.counts-dot--one { background: #86efac; }
-.counts-dot--two { background: #4ade80; }
-.counts-dot--three-plus { background: #16a34a; }
-
-.counts-group-names {
-  color: var(--muted);
-}
-
-.counts-group-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.counts-name-chip {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 2px 7px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.18);
-  color: var(--text);
-  font-size: 0.78rem;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
+.schedule-sheet-scroll {
+  width: 100%;
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
 }
 
 .schedule-table {
-  margin: 0 auto;
+  width: 100%;
   border-collapse: collapse;
-  font-size: 16px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  table-layout: fixed;
+  background: var(--bg);
 }
 
 .schedule-table th,
 .schedule-table td {
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  padding: 6px 10px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
-/* Disabled cell styling for business-rule-blocked cells (e.g., MT blackout) */
-.schedule-cell.disabled-cell {
-  background: rgba(255, 255, 255, 0.03);
-}
-.schedule-cell.disabled-cell .dropdown-button {
-  opacity: 0.4;
-  cursor: not-allowed;
-  filter: grayscale(0.4);
-}
-.schedule-cell.disabled-cell .dropdown-button:hover {
-  border-color: var(--border);
-  background: var(--surface);
+.schedule-table th:last-child,
+.schedule-table td:last-child {
+  border-right: 0;
 }
 
 .schedule-table th {
-  background: var(--surface-2);
+  height: 34px;
+  padding: 0 10px;
+  background: var(--surface);
+  color: var(--text-weak);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.schedule-table th.time-col,
+.schedule-table td.time-cell {
+  width: 104px;
+  padding: 0 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.schedule-table td.time-cell {
+  height: var(--row-schedule);
+  background: var(--surface);
+  color: var(--text-weak);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.schedule-table td.schedule-cell {
+  padding: 0;
+  height: var(--row-schedule);
+  vertical-align: middle;
+}
+
+/* Disabled cell (MT blackout) */
+.schedule-cell.disabled-cell {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+/* Quiet daily counts summary line */
+.daily-counts-summary {
+  padding: 10px var(--space-4) var(--space-4);
+  background: var(--bg);
+}
+
+.counts-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.counts-bar-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.counts-summary-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.counts-summary-btn {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-weak);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.counts-summary-btn:hover {
+  background: var(--surface);
+  border-color: transparent;
   color: var(--text);
-  font-weight: 600;
 }
 
-.schedule-table select {
-  width: 90px;
-  background-color: var(--surface);
+.counts-summary-btn.active {
+  background: var(--surface);
+  border-color: var(--border-strong);
   color: var(--text);
-  border: 1px solid var(--border);
 }
 
-.dispatcher-select-filled {
-  background: rgba(59, 130, 246, 0.12) !important;
-  border: 1px solid rgba(59, 130, 246, 0.35) !important;
-  cursor: help;
+.counts-empty {
+  color: var(--muted);
+  font-size: 13px;
 }
 
-.dispatcher-select-filled:hover {
-  background: rgba(59, 130, 246, 0.18) !important;
-  border-color: rgba(59, 130, 246, 0.5) !important;
+.counts-detail-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
-.dispatcher-select-empty {
-  background-color: var(--surface) !important;
-  border: 1px solid var(--border) !important;
+.counts-person {
+  white-space: nowrap;
 }
 
-.dispatcher-tooltip-container {
-  width: 100%;
-  display: block;
+.counts-print-list {
+  display: none;
 }
 
 @media print {
@@ -185,13 +170,19 @@
   }
 
   .app-header,
-  .day-tabs {
+  .day-tabs,
+  .counts-bar,
+  .counts-detail-row {
     display: none !important;
   }
 
   .schedule-table-wrapper {
-    gap: 8px;
     width: 100%;
+  }
+
+  .schedule-sheet-scroll {
+    margin-top: 0;
+    border-top: 0;
   }
 
   .schedule-print-title {
@@ -206,34 +197,32 @@
   .schedule-table {
     width: 100%;
     table-layout: fixed;
-    border-radius: 0;
     color: #111111;
     font-size: 10px;
   }
 
   .schedule-table th,
   .schedule-table td {
-    border: 1px solid #777777;
+    border: 1px solid #777777 !important;
     padding: 3px 4px;
-    color: #111111;
+    height: auto !important;
+    color: #111111 !important;
     text-align: center;
     vertical-align: middle;
   }
 
   .schedule-table th {
     background: #e9e9e9 !important;
-    color: #111111 !important;
   }
 
-  .schedule-table th:first-child,
-  .schedule-table td:first-child {
-    width: 54px;
+  .schedule-table td.time-cell {
+    background: #f5f5f5 !important;
+    font-size: 10px;
   }
 
-  .schedule-table .dispatcher-dropdown,
-  .schedule-table .dispatcher-tooltip-container {
-    display: block;
-    width: 100%;
+  .schedule-table th.time-col,
+  .schedule-table td.time-cell {
+    width: 64px;
   }
 
   .schedule-table .dropdown-button {
@@ -241,18 +230,15 @@
     width: 100%;
     min-height: 0;
     padding: 0;
-    border: 0;
-    border-radius: 0;
     background: transparent !important;
+    box-shadow: none !important;
     color: #111111 !important;
     font-size: 10px;
     line-height: 1.2;
     text-align: center;
-    text-shadow: none;
   }
 
   .schedule-table .dropdown-arrow,
-  .schedule-table .dropdown-options,
   .schedule-table input {
     display: none !important;
   }
@@ -264,54 +250,18 @@
   .schedule-table .schedule-cell.disabled-cell .dropdown-button {
     color: #ffffff !important;
     opacity: 1;
-    filter: none;
   }
 
   .daily-counts-summary {
-    break-inside: avoid;
-    padding: 4px 0 0;
+    padding: 8px 0 0;
+    background: #ffffff !important;
+  }
+
+  .counts-print-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
     color: #111111;
     font-size: 9px;
   }
-
-  .daily-counts-summary strong,
-  .counts-group-label,
-  .counts-group-names,
-  .counts-group-total,
-  .counts-name-chip {
-    color: #111111 !important;
-  }
-
-  .counts-container {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  .counts-group {
-    gap: 3px;
-    padding: 4px;
-    border: 1px solid #cccccc;
-    background: #ffffff !important;
-    font-size: 9px;
-  }
-
-  .counts-group-label {
-    gap: 4px;
-  }
-
-  .counts-group-list {
-    gap: 2px;
-  }
-
-  .counts-name-chip {
-    padding: 0 3px;
-    border-color: #cccccc;
-    background: #ffffff !important;
-    font-size: 8px;
-  }
-
-  .counts-dot {
-    display: none;
-  }
 }
-

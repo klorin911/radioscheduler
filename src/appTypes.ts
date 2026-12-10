@@ -51,12 +51,16 @@ export interface ExtendedDispatcher extends Dispatcher {
 declare global {
   interface Window {
     updaterAPI?: {
-      check: () => Promise<boolean>;
-      install: () => Promise<boolean>;
-      onStatus?: (listener: (payload: { status?: string; info?: unknown; error?: string }) => void) => void;
-      offStatus?: (listener: (payload: { status?: string; info?: unknown; error?: string }) => void) => void;
-      onProgress?: (listener: (progress: { percent?: number }) => void) => void;
-      offProgress?: (listener: (progress: { percent?: number }) => void) => void;
+      getState: () => Promise<import('./updaterTypes').UpdaterState | null>;
+      check: () => Promise<import('./updaterTypes').UpdaterState | null>;
+      download: () => Promise<import('./updaterTypes').UpdaterState | null>;
+      cancelDownload: () => Promise<import('./updaterTypes').UpdaterState | null>;
+      install: () => Promise<import('./updaterTypes').UpdaterInstallResult>;
+      openReleasePage: (url?: string) => Promise<boolean>;
+      onState: (listener: (state: import('./updaterTypes').UpdaterState) => void) => void;
+      offState: (listener: (state: import('./updaterTypes').UpdaterState) => void) => void;
+      onOpenDialog: (listener: () => void) => void;
+      offOpenDialog: (listener: () => void) => void;
     };
     dispatcherAPI?: {
       getDispatchers: () => Promise<Dispatcher[]>;

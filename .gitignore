@@ -64,3 +64,6 @@ dispatchers.json
 
 # Local spreadsheets (do not track)
 DISPATCHERS - Sheet1.csv
+
+# Vercel
+.vercel

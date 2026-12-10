@@ -1,35 +1,55 @@
-/* Shared layout tweaks */
-
+/* Row 2: Shared day bar for Schedule and Daily detail */
 .day-tabs {
-  margin-top: 0.5rem;
-  min-height: 32px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  width: 100%;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
 }
 
 .day-tabs button {
-  margin: 0;
-  padding: 5px 14px;
-  border-radius: 999px;
-  border: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 13px;
   font-weight: 500;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+
+.day-tabs button:last-child {
+  border-right: 0;
 }
 
 .day-tabs button:hover {
+  background: var(--surface);
   color: var(--text);
-  background: rgba(255, 255, 255, 0.03);
 }
 
 .day-tabs button.active {
+  background: var(--surface);
   color: #ffffff;
-  background: rgba(59, 130, 246, 0.18);
 }
 
-.day-tabs button.active:hover {
-  background: rgba(59, 130, 246, 0.24);
+.day-tabs button.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--primary);
+}
+
+.day-tabs button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  z-index: 1;
 }

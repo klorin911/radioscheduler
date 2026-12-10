@@ -89,3 +89,47 @@ export function buildDailyDetailDoc(day: Day, schedule: Schedule, dispatchers: E
   const teletype = { headers: ['TELETYPE', '' ] as [string, string], rows: TELETYPE_TIMES.map((t) => [t, '' ]) };
   return { grid, rosters, stabilizer, relief, teletype };
 }
+
+export function isDailyDetailDoc(value: unknown): value is DailyDetailDoc {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<DailyDetailDoc>;
+  return !!candidate.grid && !!candidate.rosters && !!candidate.stabilizer && !!candidate.relief && !!candidate.teletype;
+}
+
+export function isDailyDetailGrid(value: unknown): value is DailyDetailGrid {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<DailyDetailGrid>;
+  return Array.isArray(candidate.headers) && Array.isArray(candidate.rows);
+}
+
+export function normalizeDailyDetailDoc(doc: DailyDetailDoc): DailyDetailDoc {
+  let next = doc;
+  if (next.rosters && !next.rosters.headers.includes('F SHIFT')) {
+    next = {
+      ...next,
+      rosters: {
+        headers: [...next.rosters.headers, 'F SHIFT'],
+        rows: (next.rosters.rows || []).map((row) => [...row, '']),
+      },
+    };
+  }
+  if ((next.stabilizer?.headers?.length ?? 0) < 3) {
+    next = {
+      ...next,
+      stabilizer: {
+        headers: ['STABILIZER', '', ''],
+        rows: (next.stabilizer?.rows || []).map((row) => [row[0] ?? '', row[1] ?? '', '']),
+      },
+    };
+  }
+  if ((next.teletype?.headers?.length ?? 0) < 2) {
+    next = {
+      ...next,
+      teletype: {
+        headers: ['TELETYPE', ''],
+        rows: (next.teletype?.rows || []).map((row) => [row[0] ?? '', '']),
+      },
+    };
+  }
+  return next;
+}

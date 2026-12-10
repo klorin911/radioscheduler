@@ -9,8 +9,7 @@ interface Props {
   onMoveChannelDown: (index: number) => void;
   onAddChannel: (channel: string) => void;
   onRemoveChannel: (channel: string) => void;
-  onAddTimeBlock: (timeBlock: string) => void;
-  onRemoveTimeBlock: (timeBlock: string) => void;
+  onToggleTimeBlock: (timeBlock: string) => void;
 }
 
 const DispatcherPreferencesSection: React.FC<Props> = ({
@@ -20,38 +19,31 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
   onMoveChannelDown,
   onAddChannel,
   onRemoveChannel,
-  onAddTimeBlock,
-  onRemoveTimeBlock,
+  onToggleTimeBlock,
 }) => {
   const preferredChannels = (dispatcher.preferredChannels ?? []).filter((c) => c !== 'RELIEF');
   const availableChannels = selectableChannels.filter((c) => !preferredChannels.includes(c));
   const preferredTimeBlocks = dispatcher.preferredTimeBlocks ?? [];
-  const availableTimeBlocks = timeSlots.filter((t) => !preferredTimeBlocks.includes(t));
-
-  const togglePref = (field: 'minimumRadioOnly' | 'wantsExtraUtility' | 'excludeFromAutoSchedule') => {
-    onUpdate(field, !dispatcher[field]);
-  };
 
   return (
-    <div className="dispatcher-preferences-section">
-      <div className="section-title">Preferences</div>
+    <div className="editor-section">
+      <div className="editor-section-title">Preferences</div>
 
-      <div className="preferences-subsection">
-        <div className="section-subtitle">Channel Priority</div>
+      <div className="pref-subsection">
+        <div className="pref-subsection-label">Channel priority</div>
 
-        {preferredChannels.length === 0 ? (
-          <div className="empty-state">No channels prioritized.</div>
-        ) : (
+        {preferredChannels.length > 0 && (
           <div className="channel-rank-list">
             {preferredChannels.map((channel, index) => (
               <div key={channel} className="channel-rank-item">
-                <span className="rank-number">#{index + 1}</span>
+                <span className="rank-number">{index + 1}</span>
                 <span className="channel-name">{channel}</span>
                 <button
                   type="button"
                   className="rank-btn"
                   onClick={() => onMoveChannelUp(index)}
                   disabled={index === 0}
+                  aria-label={`Move ${channel} up`}
                   title="Move up"
                 >
                   ↑
@@ -61,6 +53,7 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
                   className="rank-btn"
                   onClick={() => onMoveChannelDown(index)}
                   disabled={index === preferredChannels.length - 1}
+                  aria-label={`Move ${channel} down`}
                   title="Move down"
                 >
                   ↓
@@ -69,6 +62,7 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
                   type="button"
                   className="rank-btn remove"
                   onClick={() => onRemoveChannel(channel)}
+                  aria-label={`Remove ${channel}`}
                   title="Remove"
                 >
                   ×
@@ -78,108 +72,70 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="add-channel-row">
-          <span className="add-label">Add channel:</span>
-          <div className="add-pills-row">
+        {availableChannels.length > 0 && (
+          <div className="add-channel-row">
+            <span className="add-label">Add:</span>
             {availableChannels.map((channel) => (
               <button
                 key={channel}
                 type="button"
-                className="add-pill-btn"
+                className="channel-add-btn"
                 onClick={() => onAddChannel(channel)}
               >
                 {channel}
               </button>
             ))}
           </div>
-        </div>
-      </div>
-
-      <div className="preferences-subsection">
-        <div className="section-subtitle">Preferred Time Blocks</div>
-
-        <div className="time-block-grid">
-          {availableTimeBlocks.map((block) => (
-            <button
-              key={block}
-              type="button"
-              className="time-block-btn"
-              onClick={() => onAddTimeBlock(block)}
-            >
-              {block}
-            </button>
-          ))}
-        </div>
-
-        {preferredTimeBlocks.length === 0 ? (
-          <div className="empty-state">No time blocks selected.</div>
-        ) : (
-          <div className="selected-pills">
-            {preferredTimeBlocks.map((block) => (
-              <span key={block} className="selected-pill">
-                {block}
-                <button
-                  type="button"
-                  className="pill-remove"
-                  onClick={() => onRemoveTimeBlock(block)}
-                  title="Remove"
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
         )}
       </div>
 
-      <div className="preferences-subsection">
-        <div
-          className={`pref-toggle${dispatcher.minimumRadioOnly ? ' active' : ''}`}
-          onClick={() => togglePref('minimumRadioOnly')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              togglePref('minimumRadioOnly');
-            }
-          }}
-        >
-          <span className="pref-check">{dispatcher.minimumRadioOnly ? '✓' : ''}</span>
-          <span className="pref-label">Minimum Radio Only</span>
+      <div className="pref-subsection">
+        <div className="pref-subsection-label">Preferred time blocks</div>
+        <div className="time-block-grid" role="group" aria-label="Preferred time blocks">
+          {timeSlots.map((block) => {
+            const isSelected = preferredTimeBlocks.includes(block);
+            return (
+              <button
+                key={block}
+                type="button"
+                className={`time-block-btn${isSelected ? ' selected' : ''}`}
+                aria-pressed={isSelected}
+                onClick={() => onToggleTimeBlock(block)}
+              >
+                {block}
+              </button>
+            );
+          })}
         </div>
+      </div>
 
-        <div
-          className={`pref-toggle${dispatcher.wantsExtraUtility ? ' active' : ''}`}
-          onClick={() => togglePref('wantsExtraUtility')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              togglePref('wantsExtraUtility');
-            }
-          }}
-        >
-          <span className="pref-check">{dispatcher.wantsExtraUtility ? '✓' : ''}</span>
-          <span className="pref-label">Extra Utility</span>
-        </div>
+      <div className="pref-subsection pref-flags">
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={dispatcher.minimumRadioOnly ?? false}
+            onChange={(e) => onUpdate('minimumRadioOnly', e.target.checked)}
+          />
+          <span>Minimum radio only</span>
+        </label>
 
-        <div
-          className={`pref-toggle${dispatcher.excludeFromAutoSchedule ? ' active' : ''}`}
-          onClick={() => togglePref('excludeFromAutoSchedule')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              togglePref('excludeFromAutoSchedule');
-            }
-          }}
-        >
-          <span className="pref-check">{dispatcher.excludeFromAutoSchedule ? '✓' : ''}</span>
-          <span className="pref-label">Exclude from Auto Schedule</span>
-        </div>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={dispatcher.wantsExtraUtility ?? false}
+            onChange={(e) => onUpdate('wantsExtraUtility', e.target.checked)}
+          />
+          <span>Extra utility</span>
+        </label>
+
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={dispatcher.excludeFromAutoSchedule ?? false}
+            onChange={(e) => onUpdate('excludeFromAutoSchedule', e.target.checked)}
+          />
+          <span>Exclude from auto-schedule</span>
+        </label>
       </div>
     </div>
   );

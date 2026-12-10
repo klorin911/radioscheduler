@@ -1,216 +1,288 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ExtendedDispatcher } from '../appTypes';
 import { Day, TimeSlot, Column } from '../constants';
 import { SHIFT_SLOTS, isEligibleOnDayForSlot } from '../solver/utils/shiftUtils';
+import { buildDispatcherLookup, type DispatcherLookup } from '../utils/dispatcherLookup';
 import DispatcherTooltip from './DispatcherTooltip';
 import '../styles/dispatcher-dropdown.css';
 
 interface Props {
   value: string;
   dispatchers: ExtendedDispatcher[];
+  lookup?: DispatcherLookup;
   onChange: (value: string) => void;
   className?: string;
   day?: Day;
   timeSlot?: TimeSlot;
   column?: Column;
   disabled?: boolean;
+  status?: 'error' | 'warning';
+  statusReason?: string;
+  ariaLabel?: string;
 }
 
-const DispatcherDropdown: React.FC<Props> = ({ value, dispatchers, onChange, className, day, timeSlot, column, disabled }) => {
+type FlatOption = {
+  key: string;
+  label: string;
+  value: string;
+  dispatcher?: ExtendedDispatcher;
+  effectiveShift?: string;
+};
+
+type MenuPosition = {
+  left: number;
+  width: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+};
+
+function getEffectiveShift(
+  dispatcher: ExtendedDispatcher | undefined,
+  byId: Map<string, ExtendedDispatcher>
+): string | undefined {
+  if (!dispatcher) return undefined;
+  if (dispatcher.isTrainee && dispatcher.followTrainerSchedule && dispatcher.traineeOf) {
+    return byId.get(dispatcher.traineeOf)?.shift || dispatcher.shift;
+  }
+  return dispatcher.shift;
+}
+
+const DispatcherDropdown: React.FC<Props> = React.memo(({
+  value,
+  dispatchers,
+  lookup: externalLookup,
+  onChange,
+  className,
+  day,
+  timeSlot,
+  column,
+  disabled,
+  status,
+  statusReason,
+  ariaLabel,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const [typingValue, setTypingValue] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const optionRefs = useRef<HTMLDivElement[]>([]);
+  const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
 
-  // Filter logic (moved earlier so it's available to option builders and handlers)
-  const getFilteredDispatchers = useCallback(() => {
-    // If no typing value, show all dispatchers (trainers and trainees)
-    if (!typingValue || !typingValue.trim()) {
-      return dispatchers;
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  const fallbackLookup = useMemo(
+    () => (externalLookup ? null : buildDispatcherLookup(dispatchers)),
+    [externalLookup, dispatchers]
+  );
+  const lookup = externalLookup ?? fallbackLookup!;
+
+  const closeDropdown = useCallback(() => {
+    setIsOpen(false);
+    setIsTyping(false);
+    setTypingValue('');
+    setHighlightedIndex(null);
+  }, []);
+
+  const handleSelect = useCallback((dispatcherName: string) => {
+    onChange(dispatcherName);
+    closeDropdown();
+  }, [onChange, closeDropdown]);
+
+  // Compute viewport-aware menu position
+  const updateMenuPosition = useCallback(() => {
+    const trigger = dropdownRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const margin = 8;
+    const preferredMaxHeight = 240;
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const width = Math.max(rect.width, 136);
+    const left = Math.max(margin, Math.min(window.innerWidth - width - margin, rect.left));
+
+    if (openUpward) {
+      setMenuPosition({
+        left,
+        width,
+        bottom: window.innerHeight - rect.top + 2,
+        maxHeight: Math.min(preferredMaxHeight, Math.max(120, spaceAbove - 4)),
+      });
+    } else {
+      setMenuPosition({
+        left,
+        width,
+        top: rect.bottom + 2,
+        maxHeight: Math.min(preferredMaxHeight, Math.max(120, spaceBelow - 4)),
+      });
     }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updateMenuPosition();
+    const handleReposition = () => updateMenuPosition();
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [isOpen, updateMenuPosition]);
+
+  // Only build filtered options when the dropdown is actually open
+  const flatOptions = useMemo<FlatOption[]>(() => {
+    if (!isOpen) return [];
 
     const searchTerm = typingValue.toLowerCase().trim();
 
-    const filtered = dispatchers.filter(dispatcher => {
-      const dispatcherId = dispatcher.id.toLowerCase();
-      const dispatcherName = dispatcher.name ? dispatcher.name.toLowerCase() : '';
+    const filtered = !searchTerm
+      ? dispatchers
+      : dispatchers.filter((dispatcher) => {
+          const idStartsWith = dispatcher.id.toLowerCase().startsWith(searchTerm);
+          const nameStartsWith = !!dispatcher.name && dispatcher.name.toLowerCase().startsWith(searchTerm);
+          if (idStartsWith || nameStartsWith) return true;
 
-      const idStartsWith = dispatcherId.startsWith(searchTerm);
-      const nameStartsWith = dispatcherName && dispatcherName.startsWith(searchTerm);
-
-      // Also include a trainer if any of their present trainees match the search
-      let traineeMatches = false;
-      if (!dispatcher.isTrainee && !dispatcher.traineeOf && day && timeSlot && column !== 'UT') {
-        const trainees = dispatchers.filter(t => (t.isTrainee === true) && t.traineeOf === dispatcher.id);
-        const worksOnDay = (person: ExtendedDispatcher, reference?: ExtendedDispatcher): boolean => {
-          // If no day or timeSlot context is provided, default to available
-          if (!day || !timeSlot) {
-            const wdays = person.followTrainerSchedule && reference ? reference.workDays : person.workDays;
-            // No workDays set means available every day
-            return !wdays || wdays.length === 0 || (!!day && wdays.includes(day));
+          // Also include a trainer if any of their present trainees match the search
+          if (!dispatcher.isTrainee && !dispatcher.traineeOf && day && timeSlot && column !== 'UT') {
+            const trainees = lookup.traineesByTrainerId.get(dispatcher.id);
+            if (!trainees || trainees.length === 0) return false;
+            return trainees.some((t) => {
+              if (!isEligibleOnDayForSlot(t, day, timeSlot, dispatcher)) return false;
+              const effShift = (t.followTrainerSchedule && dispatcher.shift) ? dispatcher.shift : t.shift;
+              if (effShift && !(SHIFT_SLOTS[effShift] || []).includes(timeSlot)) return false;
+              return (
+                t.id.toLowerCase().startsWith(searchTerm) ||
+                (t.name || '').toLowerCase().startsWith(searchTerm)
+              );
+            });
           }
-          return isEligibleOnDayForSlot(person, day, timeSlot, reference);
-        };
-        const inShift = (person: ExtendedDispatcher, reference?: ExtendedDispatcher): boolean => {
-          const effectiveShift = (person.followTrainerSchedule && reference && reference.shift) ? reference.shift : person.shift;
-          if (!effectiveShift) return true;
-          const slots = SHIFT_SLOTS[effectiveShift] || [];
-          return slots.includes(timeSlot);
-        };
-        traineeMatches = trainees
-          .filter(t => worksOnDay(t, dispatcher) && inShift(t, dispatcher))
-          .some(t => t.id.toLowerCase().startsWith(searchTerm) || (t.name || '').toLowerCase().startsWith(searchTerm));
-      }
 
-      return idStartsWith || nameStartsWith || traineeMatches;
-    });
+          return false;
+        });
 
-    return filtered;
-  }, [typingValue, dispatchers, day, timeSlot, column]);
+    const flat: FlatOption[] = [{ key: 'none', label: '(None)', value: '' }];
 
-  // Build a flat list of options (moved earlier; now derives directly from getFilteredDispatchers)
-  const getFlatOptions = useCallback(() => {
-    type FlatOption = { key: string; label: string; value: string };
-    const flat: FlatOption[] = [];
-    flat.push({ key: 'none', label: '(None)', value: '' });
-
-    const filtered = getFilteredDispatchers();
-
-    filtered.forEach((dispatcher) => {
+    for (const dispatcher of filtered) {
       const uniqueKey = `${dispatcher.badgeNumber}-${dispatcher.id}`;
       flat.push({
         key: `d-${uniqueKey}`,
         label: dispatcher.id,
         value: dispatcher.id,
+        dispatcher,
+        effectiveShift: getEffectiveShift(dispatcher, lookup.byId),
       });
 
-      // Build trainee pairs (skip UT column)
       if (column !== 'UT') {
-        let trainees = dispatchers.filter(t => (t.isTrainee === true) && t.traineeOf === dispatcher.id);
-        if (typingValue && typingValue.trim()) {
-          const st = typingValue.toLowerCase().trim();
-          const trainerMatches =
-            dispatcher.id.toLowerCase().startsWith(st) ||
-            (dispatcher.name || '').toLowerCase().startsWith(st);
-          if (!trainerMatches) {
-            trainees = trainees.filter(
-              t =>
-                t.id.toLowerCase().startsWith(st) ||
-                (t.name || '').toLowerCase().startsWith(st)
-            );
+        let trainees = lookup.traineesByTrainerId.get(dispatcher.id);
+        if (trainees && trainees.length > 0) {
+          if (searchTerm) {
+            const trainerMatches =
+              dispatcher.id.toLowerCase().startsWith(searchTerm) ||
+              (dispatcher.name || '').toLowerCase().startsWith(searchTerm);
+            if (!trainerMatches) {
+              trainees = trainees.filter(
+                (t) =>
+                  t.id.toLowerCase().startsWith(searchTerm) ||
+                  (t.name || '').toLowerCase().startsWith(searchTerm)
+              );
+            }
+          }
+          for (const t of trainees) {
+            const pairValue = `${dispatcher.id}/${t.id}`;
+            flat.push({
+              key: `pair-${uniqueKey}-${t.badgeNumber}-${t.id}`,
+              label: pairValue,
+              value: pairValue,
+            });
           }
         }
-        trainees.forEach((t) => {
-          const pairValue = `${dispatcher.id}/${t.id}`;
-          const pairDisplay = `${dispatcher.id}/${t.id}`;
-          flat.push({
-            key: `pair-${uniqueKey}-${t.badgeNumber}-${t.id}`,
-            label: pairDisplay,
-            value: pairValue,
-          });
-        });
       }
-    });
+    }
 
     return flat;
-  }, [dispatchers, typingValue, column, getFilteredDispatchers]);
+  }, [isOpen, typingValue, dispatchers, lookup, day, timeSlot, column]);
 
-  // Close dropdown when clicking outside
+  // Close dropdown when clicking outside — checks both trigger and portal menu
   useEffect(() => {
+    if (!isOpen && !isTyping) return;
     const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-        setIsTyping(false);
-        setTypingValue('');
+      const target = event.target as Node;
+      const inTrigger = dropdownRef.current?.contains(target);
+      const inMenu = menuRef.current?.contains(target);
+      if (!inTrigger && !inMenu) {
+        closeDropdown();
       }
     };
-
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [isOpen, isTyping, closeDropdown]);
 
-  const handleSelect = useCallback((dispatcherName: string) => {
-    onChange(dispatcherName);
-    setIsOpen(false);
-    setIsTyping(false);
-    setTypingValue('');
-    setHighlightedIndex(null);
-  }, [onChange]);
-
-  // Enable typing directly on the button (including when filled)
-  const handleButtonKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
+  // Unified keyboard handler for both the button and hidden input
+  const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (disabled) {
       event.preventDefault();
       return;
     }
-    // Arrow navigation when open
+
     if (isOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
       setIsTyping(true);
-      setIsOpen(true);
-      setHighlightedIndex(prev => {
-        const options = getFlatOptions();
-        if (options.length === 0) return null;
-        const startAt = prev === null ? (options[0]?.label === '(None)' && options.length > 1 ? 1 : 0) : prev;
-        const next =
-          event.key === 'ArrowDown'
-            ? Math.min((startAt ?? 0) + 1, options.length - 1)
-            : Math.max((startAt ?? 0) - 1, 0);
-        return next;
+      setHighlightedIndex((prev) => {
+        if (flatOptions.length === 0) return null;
+        const startAt = prev === null ? (flatOptions[0]?.label === '(None)' && flatOptions.length > 1 ? 1 : 0) : prev;
+        return event.key === 'ArrowDown'
+          ? Math.min(startAt + 1, flatOptions.length - 1)
+          : Math.max(startAt - 1, 0);
       });
       return;
     }
 
-    // Printable keys or Backspace should start/continue typing
-    if ((event.key.length === 1) || event.key === 'Backspace') {
+    if (event.key.length === 1 || event.key === 'Backspace') {
       event.preventDefault();
       if (!isTyping) {
         setIsTyping(true);
         setIsOpen(true);
         setTypingValue(event.key === 'Backspace' ? '' : event.key);
       } else {
-        setTypingValue(prev => event.key === 'Backspace' ? prev.slice(0, -1) : prev + event.key);
+        setTypingValue((prev) => (event.key === 'Backspace' ? prev.slice(0, -1) : prev + event.key));
       }
-      if (inputRef.current) inputRef.current.focus();
+      inputRef.current?.focus();
       return;
     }
 
-    // Confirm selection with Enter
     if (event.key === 'Enter') {
-      const options = getFlatOptions();
-      if (isOpen && highlightedIndex !== null && options[highlightedIndex]) {
-        handleSelect(options[highlightedIndex].value);
+      if (isOpen && highlightedIndex !== null && flatOptions[highlightedIndex]) {
+        handleSelect(flatOptions[highlightedIndex].value);
         event.preventDefault();
         return;
       }
       if (isTyping) {
         const searchTerm = typingValue.toLowerCase().trim();
         if (searchTerm && column !== 'UT') {
-          // Try trainer/trainee pair first (always offer pairs regardless of day/shift)
-          const trainers = dispatchers.filter(d => !(d.isTrainee || d.traineeOf));
-          for (const trainer of trainers) {
-            const trainees = dispatchers.filter(t => (t.isTrainee === true) && t.traineeOf === trainer.id);
-            const match = trainees.find(t => (
-              t.id.toLowerCase().startsWith(searchTerm) || (t.name || '').toLowerCase().startsWith(searchTerm)
-            ));
+          for (const [trainerId, trainees] of lookup.traineesByTrainerId) {
+            const match = trainees.find(
+              (t) =>
+                t.id.toLowerCase().startsWith(searchTerm) ||
+                (t.name || '').toLowerCase().startsWith(searchTerm)
+            );
             if (match) {
-              const trainerKey = trainer.id;
-              const traineeKey = match.id;
-              handleSelect(`${trainerKey}/${traineeKey}`);
+              handleSelect(`${trainerId}/${match.id}`);
               event.preventDefault();
               return;
             }
           }
         }
 
-        // Fallback to first matching dispatcher
-        const filtered = dispatchers.filter(d =>
-          d.id.toLowerCase().startsWith(searchTerm) || (d.name && d.name.toLowerCase().startsWith(searchTerm))
+        const match = dispatchers.find(
+          (d) =>
+            d.id.toLowerCase().startsWith(searchTerm) ||
+            (d.name && d.name.toLowerCase().startsWith(searchTerm))
         );
-        const match = filtered[0];
         if (match) handleSelect(match.id);
         event.preventDefault();
         return;
@@ -218,33 +290,20 @@ const DispatcherDropdown: React.FC<Props> = ({ value, dispatchers, onChange, cla
     }
 
     if (event.key === 'Escape') {
-      setIsTyping(false);
-      setTypingValue('');
-      setIsOpen(false);
-      setHighlightedIndex(null);
+      closeDropdown();
       event.preventDefault();
     }
-  }, [isTyping, typingValue, dispatchers, handleSelect, column, isOpen, highlightedIndex, disabled, getFlatOptions]);
+  }, [disabled, isOpen, isTyping, typingValue, highlightedIndex, flatOptions, column, lookup, dispatchers, handleSelect, closeDropdown]);
 
-  // When the button is clicked, open the dropdown and focus the hidden input
-  // so the user can immediately start typing (no need to press Tab).
   const handleButtonClick = useCallback(() => {
     if (disabled) return;
-    setIsOpen(prev => {
+    setIsOpen((prev) => {
       const next = !prev;
       if (next) {
-        // Reset any prior typing buffer and move focus to the hidden input
         setIsTyping(false);
         setTypingValue('');
-        // initialize highlight to first dispatcher (skip None)
-        const opts = getFlatOptions();
-        if (opts.length > 0) {
-          setHighlightedIndex(opts[0]?.label === '(None)' && opts.length > 1 ? 1 : 0);
-        } else {
-          setHighlightedIndex(null);
-        }
         setTimeout(() => {
-          if (inputRef.current) inputRef.current.focus();
+          inputRef.current?.focus();
         }, 0);
       } else {
         setIsTyping(false);
@@ -253,280 +312,180 @@ const DispatcherDropdown: React.FC<Props> = ({ value, dispatchers, onChange, cla
       }
       return next;
     });
-  }, [disabled, getFlatOptions]);
+  }, [disabled]);
 
-  // Handle keyboard input for typing
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      // Avoid double-handling: skip global handler when keydown originates on our button
-      const target = event.target as HTMLElement | null;
-      if (target && target.tagName === 'BUTTON' && target.classList.contains('dropdown-button')) {
-        return;
-      }
+  const selectedDispatcher = useMemo(() => {
+    if (!value) return null;
+    const base = value.includes('/') ? value.split('/')[0].trim() : value.trim();
+    return lookup.byIdentifier.get(base) ?? null;
+  }, [value, lookup]);
 
-      if (dropdownRef.current && dropdownRef.current.contains(document.activeElement)) {
-        // Arrow navigation when open
-        if (isOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-          event.preventDefault();
-          setIsTyping(true);
-          setIsOpen(true);
-          setHighlightedIndex(prev => {
-            const options = getFlatOptions();
-            if (options.length === 0) return null;
-            const startAt = prev === null ? (options[0]?.label === '(None)' && options.length > 1 ? 1 : 0) : prev;
-            const next =
-              event.key === 'ArrowDown'
-                ? Math.min((startAt ?? 0) + 1, options.length - 1)
-                : Math.max((startAt ?? 0) - 1, 0);
-            return next;
-          });
-          return;
-        }
+  const selectedEffectiveShift = useMemo(
+    () => getEffectiveShift(selectedDispatcher ?? undefined, lookup.byId),
+    [selectedDispatcher, lookup]
+  );
 
-        // Check if it's a printable character or backspace
-        if ((event.key.length === 1) || event.key === 'Backspace') {
-          event.preventDefault();
-          
-          if (!isTyping) {
-            setIsTyping(true);
-            setIsOpen(true);
-            if (event.key === 'Backspace') {
-              setTypingValue('');
-            } else {
-              setTypingValue(event.key);
-            }
-          } else {
-            // Update typing value manually for better control
-            if (event.key === 'Backspace') {
-              setTypingValue(prev => prev.slice(0, -1));
-            } else {
-              setTypingValue(prev => prev + event.key);
-            }
-          }
-          
-          // Focus the hidden input to maintain focus
-          if (inputRef.current) {
-            inputRef.current.focus();
-          }
-        } else if (event.key === 'Enter') {
-          const options = getFlatOptions();
-          if (isOpen && highlightedIndex !== null && options[highlightedIndex]) {
-            handleSelect(options[highlightedIndex].value);
-            event.preventDefault();
-            return;
-          }
-          if (isTyping) {
-            // First, try to match a trainer/trainee pair when searching by trainee
-            const searchTerm = typingValue.toLowerCase().trim();
-            if (searchTerm && column !== 'UT') {
-              // Trainers only (always consider all their trainees)
-              const trainers = dispatchers.filter(d => !(d.isTrainee || d.traineeOf));
-              for (const trainer of trainers) {
-                const trainees = dispatchers.filter(t => (t.isTrainee === true) && t.traineeOf === trainer.id);
-                const match = trainees.find(t => (
-                  t.id.toLowerCase().startsWith(searchTerm) || (t.name || '').toLowerCase().startsWith(searchTerm)
-                ));
-                if (match) {
-                  const trainerKey = trainer.id;
-                  const traineeKey = match.id;
-                  handleSelect(`${trainerKey}/${traineeKey}`);
-                  event.preventDefault();
-                  return;
-                }
-              }
-            }
-
-            // Fall back to first matching dispatcher (including trainees) by ID or name
-            const filteredDispatchers = dispatchers.filter(dispatcher =>
-              dispatcher.id.toLowerCase().startsWith(searchTerm) ||
-              (dispatcher.name && dispatcher.name.toLowerCase().startsWith(searchTerm))
-            );
-            const matchingDispatcher = filteredDispatchers[0];
-            if (matchingDispatcher) {
-              handleSelect(matchingDispatcher.id);
-            }
-            event.preventDefault();
-          }
-        } else if (event.key === 'Escape') {
-          setIsTyping(false);
-          setTypingValue('');
-          setIsOpen(false);
-          setHighlightedIndex(null);
-          event.preventDefault();
-        }
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isTyping, typingValue, dispatchers, handleSelect, day, timeSlot, column, isOpen, highlightedIndex, getFlatOptions]);
-
-  const getDispatcherByName = (identifier: string) => {
-    if (!identifier) return undefined;
-    // Support composite values like "TRAINER/TRAINEE" by matching trainer (first part)
-    const base = identifier.includes('/') ? identifier.split('/')[0].trim() : identifier;
-    // Match by ID or Name explicitly; do not short-circuit on name presence
-    return dispatchers.find(d => d.id === base || d.name === base);
-  };
-
-  const selectedDispatcher = value ? getDispatcherByName(value) : null;
-  const filteredDispatchers = getFilteredDispatchers();
-
-  // Compute effective shift for selected dispatcher (show trainer's shift if trainee follows trainer)
-  const selectedEffectiveShift = useMemo(() => {
-    if (!selectedDispatcher) return undefined;
-    if (selectedDispatcher.isTrainee && selectedDispatcher.followTrainerSchedule && selectedDispatcher.traineeOf) {
-      const trainer = dispatchers.find(d => d.id === selectedDispatcher.traineeOf);
-      return trainer?.shift || selectedDispatcher.shift;
-    }
-    return selectedDispatcher.shift;
-  }, [selectedDispatcher, dispatchers]);
-
-  // Compute trainee label overlay for trainer selections in radio columns
   const displayLabel = useMemo(() => {
-    // While typing, show what the user types
     if (isTyping) return typingValue;
 
-    // If the stored value is composite (e.g., "TRAINER/TRAINEE"), render as ID/ID
     if (value && value.includes('/')) {
-      const [a, b] = value.split('/').map((s: string) => s.trim());
-      const toId = (part: string) => {
-        const d = dispatchers.find(x => (x.id === part || x.name === part));
-        return d ? d.id : part;
-      };
-      if (b) return `${toId(a)}/${toId(b)}`;
-      return toId(a);
+      const [a, b] = value.split('/').map((s) => s.trim());
+      const toId = (part: string) => lookup.byIdentifier.get(part)?.id ?? part;
+      return b ? `${toId(a)}/${toId(b)}` : toId(a);
     }
 
-    // For single selections, always display just the trainer's ID (no automatic overlay)
-    if (!selectedDispatcher) return value ? value : '';
+    if (!selectedDispatcher) return value || '';
     return selectedDispatcher.id;
-  }, [selectedDispatcher, isTyping, typingValue, value, dispatchers]);
+  }, [selectedDispatcher, isTyping, typingValue, value, lookup]);
+
+  const computedAriaLabel = useMemo(() => {
+    if (ariaLabel) return ariaLabel;
+    const assigned = displayLabel || 'Unassigned';
+    if (timeSlot && column) {
+      return `${timeSlot} ${column}: ${assigned}`;
+    }
+    return assigned;
+  }, [ariaLabel, timeSlot, column, displayLabel]);
 
   // Keep highlighted option scrolled into view
   useEffect(() => {
-    if (highlightedIndex === null) return;
+    if (!isOpen || highlightedIndex === null) return;
     const el = optionRefs.current[highlightedIndex];
     if (el && el.scrollIntoView) {
       el.scrollIntoView({ block: 'nearest' });
     }
-  }, [highlightedIndex]);
+  }, [isOpen, highlightedIndex]);
 
-  // When options list changes (e.g., user types), reset highlight to first valid row
+  // Reset highlight to first valid row when options list changes while open
   useEffect(() => {
     if (!isOpen) return;
-    const opts = getFlatOptions();
-    if (opts.length === 0) {
+    if (flatOptions.length === 0) {
       setHighlightedIndex(null);
       return;
     }
-    // Prefer first non-(None) row if available
-    const first = opts[0]?.label === '(None)' && opts.length > 1 ? 1 : 0;
+    const first = flatOptions[0]?.label === '(None)' && flatOptions.length > 1 ? 1 : 0;
     setHighlightedIndex(first);
-  }, [typingValue, filteredDispatchers, isOpen, getFlatOptions]);
+  }, [isOpen, flatOptions]);
+
+  const triggerButton = (
+    <button
+      type="button"
+      className={`dropdown-button ${value ? 'filled' : 'empty'}${isOpen ? ' open' : ''}${disabled ? ' disabled' : ''}`}
+      onClick={handleButtonClick}
+      tabIndex={0}
+      disabled={!!disabled}
+      aria-label={computedAriaLabel}
+      aria-haspopup="listbox"
+      aria-expanded={isOpen}
+    >
+      <span className="dropdown-value">{isTyping ? typingValue : displayLabel}</span>
+      <span className="dropdown-arrow" aria-hidden="true">
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+          <path d="M2.5 3.75L5 6.25L7.5 3.75" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+    </button>
+  );
 
   return (
-    <div className={`dispatcher-dropdown ${className || ''} ${disabled ? 'disabled' : ''}`} ref={dropdownRef}>
-      {/* Hidden input for typing functionality */}
+    <div
+      className={`dispatcher-dropdown ${className || ''} ${disabled ? 'disabled' : ''}`.trim()}
+      ref={dropdownRef}
+      onKeyDown={handleKeyDown}
+    >
       <input
         ref={inputRef}
         type="text"
         value={typingValue}
         readOnly
+        tabIndex={-1}
+        aria-hidden="true"
         style={{
           position: 'absolute',
           left: '-9999px',
           opacity: 0,
-          pointerEvents: 'none'
+          pointerEvents: 'none',
         }}
       />
-      
-      {/* Current selection - show tooltip only when dropdown is closed */}
+
       {!isOpen && selectedDispatcher ? (
-        <DispatcherTooltip dispatcher={selectedDispatcher} effectiveShift={selectedEffectiveShift}>
-          <button
-            className={`dropdown-button filled ${disabled ? 'disabled' : ''}`}
-            onClick={handleButtonClick}
-            onKeyDown={handleButtonKeyDown}
-            tabIndex={0}
-            disabled={!!disabled}
-          >
-            {displayLabel}
-            <span className="dropdown-arrow">▼</span>
-          </button>
+        <DispatcherTooltip
+          dispatcher={selectedDispatcher}
+          effectiveShift={selectedEffectiveShift}
+          status={status}
+          statusReason={statusReason}
+        >
+          {triggerButton}
         </DispatcherTooltip>
       ) : (
-        <button
-          className={`dropdown-button ${value ? 'filled' : 'empty'} ${disabled ? 'disabled' : ''}`}
-          onClick={handleButtonClick}
-          onKeyDown={handleButtonKeyDown}
-          tabIndex={0}
-          disabled={!!disabled}
-        >
-          {isTyping ? typingValue : displayLabel}
-          <span className="dropdown-arrow">▼</span>
-        </button>
+        triggerButton
       )}
 
-      {/* Dropdown options */}
-      {isOpen && !disabled && (
-        <div className="dropdown-options">
-          {(() => {
-            const flat = getFlatOptions();
-            if (flat.length === 0) {
-              return (
-                <div className="dropdown-option disabled">
-                  <span>No matches found</span>
-                </div>
-              );
-            }
-            return flat.map((opt, idx) => {
-              const isSelected = value === opt.value;
-              const isHighlighted = highlightedIndex === idx;
-              const refCb = (el: HTMLDivElement | null) => {
-                if (el) optionRefs.current[idx] = el;
-              };
-              // Wrap dispatcher rows with tooltip when applicable (not for (None) and not for pairs)
-              const baseId = opt.label.includes('/') ? opt.label.split('/')[0] : opt.label;
-              const dispatcherForTooltip = dispatchers.find(d => d.id === baseId);
-
-              const content = (
-                <div
-                  ref={refCb}
-                  key={opt.key}
-                  className={`dropdown-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
-                  data-index={idx}
-                  onMouseEnter={() => setHighlightedIndex(idx)}
-                  onClick={() => handleSelect(opt.value)}
-                >
-                  <span>{opt.label}</span>
-                </div>
-              );
-
-              if (dispatcherForTooltip && opt.label !== '(None)' && !opt.label.includes('/')) {
-                return (
-                  <DispatcherTooltip
+      {isOpen && !disabled && menuPosition &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="dropdown-options"
+            role="listbox"
+            style={{
+              position: 'fixed',
+              left: menuPosition.left,
+              width: menuPosition.width,
+              top: menuPosition.top,
+              bottom: menuPosition.bottom,
+              maxHeight: menuPosition.maxHeight,
+              zIndex: 1100,
+            }}
+          >
+            {flatOptions.length === 0 ? (
+              <div className="dropdown-option disabled">
+                <span>No matches</span>
+              </div>
+            ) : (
+              flatOptions.map((opt, idx) => {
+                const isSelected = value === opt.value;
+                const isHighlighted = highlightedIndex === idx;
+                const content = (
+                  <div
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
                     key={opt.key}
-                    dispatcher={dispatcherForTooltip}
-                    effectiveShift={
-                      dispatcherForTooltip.isTrainee &&
-                      dispatcherForTooltip.followTrainerSchedule &&
-                      !!dispatcherForTooltip.traineeOf
-                        ? (dispatchers.find(d => d.id === dispatcherForTooltip.traineeOf)?.shift || dispatcherForTooltip.shift)
-                        : dispatcherForTooltip.shift
-                    }
+                    role="option"
+                    aria-selected={isSelected}
+                    className={`dropdown-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
+                    data-index={idx}
+                    onMouseEnter={() => setHighlightedIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleSelect(opt.value);
+                    }}
                   >
-                    {content}
-                  </DispatcherTooltip>
+                    <span>{opt.label}</span>
+                  </div>
                 );
-              }
-              return content;
-            });
-          })()}
-        </div>
-      )}
+
+                if (opt.dispatcher) {
+                  return (
+                    <DispatcherTooltip
+                      key={opt.key}
+                      dispatcher={opt.dispatcher}
+                      effectiveShift={opt.effectiveShift}
+                    >
+                      {content}
+                    </DispatcherTooltip>
+                  );
+                }
+                return content;
+              })
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
-};
+});
+
+DispatcherDropdown.displayName = 'DispatcherDropdown';
 
 export default DispatcherDropdown;

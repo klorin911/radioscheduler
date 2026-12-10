@@ -48,17 +48,18 @@ const DispatcherScheduleSection: React.FC<Props> = ({ dispatcher, dispatchers, o
     .sort((a, b) => a.id.localeCompare(b.id));
 
   return (
-    <div className="dispatcher-schedule-section">
-      <div className="section-title">Schedule</div>
+    <div className="editor-section">
+      <div className="editor-section-title">Work days &amp; training</div>
 
-      <div className="work-days-row">
+      <div className="work-days-row" role="group" aria-label="Work days">
         {days.map((day) => {
           const isSelected = dispatcher.workDays?.includes(day) ?? false;
           return (
             <button
               key={day}
               type="button"
-              className={`day-pill${isSelected ? ' selected' : ''}`}
+              className={`day-toggle${isSelected ? ' selected' : ''}`}
+              aria-pressed={isSelected}
               onClick={() => onToggleWorkDay(day)}
               disabled={isFollowTrainer}
               title={day}
@@ -69,9 +70,7 @@ const DispatcherScheduleSection: React.FC<Props> = ({ dispatcher, dispatchers, o
         })}
       </div>
 
-      <div className="training-subsection">
-        <div className="section-subtitle">Training</div>
-
+      <div className="training-controls">
         <label className="checkbox-row">
           <input
             type="checkbox"
@@ -82,19 +81,22 @@ const DispatcherScheduleSection: React.FC<Props> = ({ dispatcher, dispatchers, o
         </label>
 
         {dispatcher.isTrainee && (
-          <>
-            <select
-              className="trainer-select"
-              value={dispatcher.traineeOf || ''}
-              onChange={(e) => onUpdate('traineeOf', e.target.value || undefined)}
-            >
-              <option value="">Select trainer...</option>
-              {trainerOptions.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.id} — {d.name}
-                </option>
-              ))}
-            </select>
+          <div className="trainer-fields">
+            <label className="editor-field">
+              <span>Trainer</span>
+              <select
+                className="editor-select"
+                value={dispatcher.traineeOf || ''}
+                onChange={(e) => onUpdate('traineeOf', e.target.value || undefined)}
+              >
+                <option value="">Select trainer…</option>
+                {trainerOptions.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.id} — {d.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <label className="checkbox-row">
               <input
@@ -105,7 +107,7 @@ const DispatcherScheduleSection: React.FC<Props> = ({ dispatcher, dispatchers, o
               />
               <span>Follow trainer schedule</span>
             </label>
-          </>
+          </div>
         )}
       </div>
     </div>

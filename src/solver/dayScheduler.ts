@@ -1,9 +1,19 @@
-import { Day, timeSlots, columns, isCellDisabled, Column, TimeSlot } from '../constants';
+import { Day, timeSlots, columns, isCellDisabled, Column } from '../constants';
 import { ExtendedDispatcher } from '../appTypes';
 import { ScheduleDay } from './solverTypes';
-import { createEmptyScheduleDay, cloneScheduleDay, normalizeScheduleDayToIds, findDispatcherByIdentifier } from './utils/scheduleOps';
+import { createEmptyScheduleDay, cloneScheduleDay, normalizeScheduleDayToIdsInPlace } from './utils/scheduleOps';
 import { isEligibleOnDayForSlot, isSlotInShift } from './utils/shiftUtils';
-import { prepareDispatchers, assignMinimumSlot, assignPreferredSlot, assignExtraRadioSlot, hasPreferences } from './utils/assignmentUtils';
+import {
+  prepareDispatchers,
+  assignMinimumSlot,
+  assignPreferredSlot,
+  assignExtraRadioSlot,
+  hasPreferences,
+  buildDayFillCounts,
+  countRadioSlotsPerDispatcher,
+  type DayFillCounts,
+} from './utils/assignmentUtils';
+import { buildDispatcherLookup, resolveParticipants } from '../utils/dispatcherLookup';
 
 // Debug logging toggle for day scheduler
 const DEBUG = false;
@@ -31,21 +41,24 @@ export async function generateScheduleForDay(
 ): Promise<ScheduleDay> {
   log(`[Scheduler] ${day}: Starting schedule generation`);
   
-  // Start with existing locked assignments or create empty schedule, then normalize to IDs
-  let schedule: ScheduleDay = locked ? cloneScheduleDay(locked) : createEmptyScheduleDay();
-  schedule = normalizeScheduleDayToIds(schedule, dispatchers);
+  // Start with a single clone of locked assignments (or empty schedule), then normalize & sanitize in place
+  const schedule: ScheduleDay = locked ? cloneScheduleDay(locked) : createEmptyScheduleDay();
+  const lookup = buildDispatcherLookup(dispatchers);
+  normalizeScheduleDayToIdsInPlace(schedule, lookup);
+  sanitizeLockedAssignmentsInPlace(day, schedule, lookup);
 
-  // Sanitize any pre-existing invalid assignments so auto-schedule doesn't leave red cells
-  schedule = sanitizeLockedAssignments(day, schedule, dispatchers);
-  
+  // Maintain running fill counts and per-dispatcher radio counts (respecting locked assignments)
+  const fillCounts = buildDayFillCounts(schedule);
+  const radioCounts = countRadioSlotsPerDispatcher(schedule);
+
   // Prepare dispatchers (filter and sort by seniority)
   const sortedDispatchers = prepareDispatchers(dispatchers, day);
   
-  // Process each dispatcher in seniority order
-  const assignmentResults = processDispatcherAssignments(schedule, sortedDispatchers, day);
+  // Process each dispatcher in seniority order (skip those already assigned a locked radio slot)
+  const assignmentResults = processDispatcherAssignments(schedule, sortedDispatchers, day, fillCounts, radioCounts);
   
-  // Second pass: assign extra radio slots to dispatchers who want them
-  const extraAssignmentResults = processExtraRadioAssignments(schedule, sortedDispatchers, day);
+  // Second pass (+ any additional balanced fill rounds if cells remain empty): extra radio slots
+  const extraAssignmentResults = processExtraRadioAssignments(schedule, sortedDispatchers, day, fillCounts, radioCounts);
   
   log(`[Scheduler] ${day}: Assignment complete - ${assignmentResults.assigned}/${sortedDispatchers.length} dispatchers assigned, ${extraAssignmentResults.assigned} extra radio slots assigned`);
   return schedule;
@@ -57,14 +70,21 @@ export async function generateScheduleForDay(
 function processDispatcherAssignments(
   schedule: ScheduleDay,
   dispatchers: ExtendedDispatcher[],
-  day: Day
+  day: Day,
+  fillCounts: DayFillCounts,
+  radioCounts: Map<string, number>
 ): { assigned: number; failed: number } {
   let assignedCount = 0;
   let failedCount = 0;
   
   for (const dispatcher of dispatchers) {
-    const result = processDispatcherAssignment(dispatcher, schedule, day);
+    if ((radioCounts.get(dispatcher.id) || 0) >= 1) {
+      assignedCount++;
+      continue;
+    }
+    const result = processDispatcherAssignment(dispatcher, schedule, day, fillCounts);
     if (result.success) {
+      radioCounts.set(dispatcher.id, (radioCounts.get(dispatcher.id) || 0) + 1);
       assignedCount++;
     } else {
       failedCount++;
@@ -81,101 +101,110 @@ function processDispatcherAssignments(
 function processDispatcherAssignment(
   dispatcher: ExtendedDispatcher,
   schedule: ScheduleDay,
-  day: Day
+  day: Day,
+  fillCounts: DayFillCounts
 ) {
   log(`[Scheduler] ${day}: Processing ${dispatcher.id}`);
   
-  // Handle dispatchers without preferences - assign minimum slot
   if (!hasPreferences(dispatcher)) {
-    const result = assignMinimumSlot(dispatcher, schedule, day);
+    const result = assignMinimumSlot(dispatcher, schedule, day, fillCounts);
     if (result.success) {
       log(`[Scheduler] ${day}: ${dispatcher.id} assigned minimum slot, skipping preference assignment`);
     }
     return result;
   }
   
-  // Handle dispatchers with preferences: try preferred, then rescue with minimum slot
-  const preferred = assignPreferredSlot(dispatcher, schedule, day);
+  const preferred = assignPreferredSlot(dispatcher, schedule, day, fillCounts);
   if (preferred.success) {
     return preferred;
   }
-  const fallback = assignMinimumSlot(dispatcher, schedule, day);
+  const fallback = assignMinimumSlot(dispatcher, schedule, day, fillCounts);
   if (fallback.success) {
     log(`[Scheduler] ${day}: ${dispatcher.id} fallback to minimum slot after preferred options unavailable`);
   }
   return fallback;
 }
 
+function hasEmptyRadioCells(schedule: ScheduleDay, day: Day): boolean {
+  return timeSlots.some((slot) =>
+    columns.some(
+      (col) =>
+        col !== 'UT' &&
+        col !== 'RELIEF' &&
+        !isCellDisabled(day, slot, col) &&
+        (!schedule[slot][col] || schedule[slot][col].trim().length === 0)
+    )
+  );
+}
+
 /**
- * Processes extra radio assignments for dispatchers who want them
+ * Processes extra radio assignments for dispatchers who want them.
+ * Keeps assigning in balanced rounds (fewest radio slots first, tie-broken by seniority)
+ * until either all radio cells are filled or no eligible !minimumRadioOnly dispatcher can take one.
  */
 function processExtraRadioAssignments(
   schedule: ScheduleDay,
   dispatchers: ExtendedDispatcher[],
-  day: Day
+  day: Day,
+  fillCounts: DayFillCounts,
+  radioCounts: Map<string, number>
 ): { assigned: number; failed: number } {
-  // Default: everyone is eligible for extra radio unless they choose Minimum Radio
   const extraRadioDispatchers = dispatchers.filter(d => !d.minimumRadioOnly);
   let assignedCount = 0;
   let failedCount = 0;
-  
-  for (const dispatcher of extraRadioDispatchers) {
-    const result = assignExtraRadioSlot(dispatcher, schedule, day);
-    if (result.success) {
-      assignedCount++;
-    } else {
-      failedCount++;
+
+  // Keep running balanced rounds while empty radio cells exist and progress is being made
+  let targetCap = 2;
+  while (hasEmptyRadioCells(schedule, day) && targetCap <= timeSlots.length) {
+    let roundProgress = 0;
+
+    for (const dispatcher of extraRadioDispatchers) {
+      if ((radioCounts.get(dispatcher.id) || 0) >= targetCap) continue;
+      const result = assignExtraRadioSlot(dispatcher, schedule, day, fillCounts);
+      if (result.success) {
+        radioCounts.set(dispatcher.id, (radioCounts.get(dispatcher.id) || 0) + 1);
+        assignedCount++;
+        roundProgress++;
+      } else if (targetCap === 2) {
+        failedCount++;
+      }
     }
+
+    if (roundProgress === 0) break;
+    targetCap++;
   }
   
   return { assigned: assignedCount, failed: failedCount };
 }
 
 /**
- * Remove invalid existing assignments before scheduling (day/shift violations, disabled cells, duplicates within a timeslot)
+ * Remove invalid existing assignments in place (day/shift violations, disabled cells, duplicates within a timeslot)
  */
-function sanitizeLockedAssignments(
+function sanitizeLockedAssignmentsInPlace(
   day: Day,
   schedule: ScheduleDay,
-  dispatchers: ExtendedDispatcher[]
-): ScheduleDay {
-  const sanitized = cloneScheduleDay(schedule);
-
-  // Track trainer IDs already used in a given timeslot to prevent duplicates across columns
-  const seenBySlot: Record<TimeSlot, Set<string>> = {} as Record<TimeSlot, Set<string>>;
-  timeSlots.forEach((slot) => { seenBySlot[slot] = new Set<string>(); });
-
-  const resolveParticipants = (value: string): ExtendedDispatcher[] => {
-    if (!value) return [];
-    const parts = value.includes('/') ? value.split('/').map((s: string) => s.trim()) : [value.trim()];
-    return parts
-      .map((id) => findDispatcherByIdentifier(id, dispatchers))
-      .filter((d): d is ExtendedDispatcher => !!d);
-  };
-
+  lookup: ReturnType<typeof buildDispatcherLookup>
+): void {
   timeSlots.forEach((slot) => {
-    const seen = seenBySlot[slot];
+    const seen = new Set<string>();
     columns.forEach((col: Column) => {
-      const val = sanitized[slot][col];
+      const val = schedule[slot][col];
       if (!val) return;
 
-      // Block disabled cells outright
       if (isCellDisabled(day, slot, col)) {
-        sanitized[slot][col] = '';
+        schedule[slot][col] = '';
         return;
       }
 
-      const participants = resolveParticipants(val);
+      const participants = resolveParticipants(val, lookup);
       if (participants.length === 0) {
-        // Unresolvable entry -> clear
-        sanitized[slot][col] = '';
+        schedule[slot][col] = '';
         return;
       }
 
       const trainer = participants[0];
       const trainee = participants.length > 1 ? participants[1] : undefined;
 
-      // Validate day and shift for each participant (trainee may follow trainer)
       let valid = true;
       for (const person of participants) {
         const trainerRef = person.followTrainerSchedule && trainee && person === trainee ? trainer : undefined;
@@ -185,19 +214,16 @@ function sanitizeLockedAssignments(
         if (!(dayOk && shiftOk)) { valid = false; break; }
       }
 
-      // Prevent duplicates of the trainer across columns within the same timeslot
-      const trainerKey = trainer.id;
-      if (seen.has(trainerKey)) valid = false;
+      if (participants.some((p) => seen.has(p.id))) {
+        valid = false;
+      }
 
       if (!valid) {
-        sanitized[slot][col] = '';
+        schedule[slot][col] = '';
         return;
       }
 
-      // Mark trainer as used in this slot
-      seen.add(trainerKey);
+      participants.forEach((p) => seen.add(p.id));
     });
   });
-
-  return sanitized;
 }

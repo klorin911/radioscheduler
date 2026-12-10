@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Radio Scheduler — Download</title>
+    <meta
+      name="description"
+      content="Download the latest version of Radio Scheduler for macOS and Windows."
+    />
+    <style>
+      :root {
+        --bg: #1a1a1a;
+        --surface: #212121;
+        --surface-2: #282828;
+        --border: #2e2e2e;
+        --border-strong: #404040;
+        --text: #e5e5e5;
+        --text-weak: #a0a0a0;
+        --muted: #8a8a8a;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --radius: 6px;
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        font-size: 15px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .page {
+        max-width: 680px;
+        margin: 0 auto;
+        padding: 72px 24px 56px;
+      }
+
+      header {
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.2;
+      }
+
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        color: var(--text-weak);
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .meta a {
+        color: var(--text-weak);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      .meta a:hover {
+        color: var(--text);
+      }
+
+      .downloads {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        padding: 28px 0;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .download-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 4px;
+        min-height: 76px;
+        padding: 14px 18px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text);
+        text-decoration: none;
+        transition: background-color 0.12s ease, border-color 0.12s ease;
+      }
+
+      .download-btn:hover {
+        background: var(--surface-2);
+        border-color: #525252;
+      }
+
+      .download-btn.primary {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: #ffffff;
+      }
+
+      .download-btn.primary:hover {
+        background: var(--primary-hover);
+        border-color: var(--primary-hover);
+      }
+
+      .download-btn:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+      }
+
+      .download-title {
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.25;
+      }
+
+      .download-sub {
+        font-size: 13px;
+        color: var(--text-weak);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .download-btn.primary .download-sub {
+        color: rgba(255, 255, 255, 0.82);
+      }
+
+      .status-note {
+        margin: 14px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .install-help {
+        padding: 28px 0;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .install-help h2 {
+        margin: 0 0 16px;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .help-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px 24px;
+      }
+
+      .help-col h3 {
+        margin: 0 0 6px;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--text);
+      }
+
+      .help-col ol {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--text-weak);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .help-col li + li {
+        margin-top: 4px;
+      }
+
+      .help-col strong {
+        color: var(--text);
+        font-weight: 500;
+      }
+
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 16px;
+        padding-top: 20px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      footer a {
+        color: var(--text-weak);
+        text-decoration: none;
+      }
+
+      footer a:hover {
+        color: var(--text);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      @media (max-width: 560px) {
+        .page {
+          padding: 44px 18px 40px;
+        }
+
+        .downloads,
+        .help-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header>
+        <h1>Radio Scheduler</h1>
+        <div class="meta">
+          <span id="release-version">Loading latest release…</span>
+          <span id="release-date"></span>
+          <a
+            id="release-link"
+            href="https://github.com/klorin911/radioscheduler/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Release notes
+          </a>
+        </div>
+      </header>
+
+      <section aria-label="Downloads">
+        <div class="downloads">
+          <a
+            id="btn-mac"
+            class="download-btn"
+            href="https://github.com/klorin911/radioscheduler/releases/latest"
+          >
+            <span class="download-title">Download for Mac</span>
+            <span id="mac-meta" class="download-sub">Apple Silicon (.dmg)</span>
+          </a>
+
+          <a
+            id="btn-win"
+            class="download-btn"
+            href="https://github.com/klorin911/radioscheduler/releases/latest"
+          >
+            <span class="download-title">Download for Windows</span>
+            <span id="win-meta" class="download-sub">Windows 64-bit (.exe)</span>
+          </a>
+        </div>
+        <p id="status-note" class="status-note" hidden></p>
+      </section>
+
+      <section class="install-help" aria-label="First-time setup">
+        <h2>First-time install</h2>
+        <div class="help-grid">
+          <div class="help-col">
+            <h3>Mac</h3>
+            <ol>
+              <li>Open the downloaded <strong>.dmg</strong> and drag Radio Scheduler into <strong>Applications</strong>.</li>
+              <li>
+                If macOS says the app cannot be verified, open
+                <strong>System Settings → Privacy &amp; Security</strong>, scroll down, and click
+                <strong>Open Anyway</strong>.
+              </li>
+            </ol>
+          </div>
+          <div class="help-col">
+            <h3>Windows</h3>
+            <ol>
+              <li>Run the downloaded <strong>.exe</strong> installer.</li>
+              <li>
+                If Windows Defender SmartScreen appears, click
+                <strong>More info</strong>, then <strong>Run anyway</strong>.
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <span>Always linked to the latest GitHub release.</span>
+        <a
+          href="https://github.com/klorin911/radioscheduler/releases"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          All versions on GitHub
+        </a>
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        const REPO = 'klorin911/radioscheduler';
+        const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+        const FALLBACK_URL = `https://github.com/${REPO}/releases/latest`;
+
+        const btnMac = document.getElementById('btn-mac');
+        const btnWin = document.getElementById('btn-win');
+        const macMeta = document.getElementById('mac-meta');
+        const winMeta = document.getElementById('win-meta');
+        const versionEl = document.getElementById('release-version');
+        const dateEl = document.getElementById('release-date');
+        const releaseLink = document.getElementById('release-link');
+        const statusNote = document.getElementById('status-note');
+
+        // Highlight the visitor's platform
+        const ua = (navigator.userAgent || '').toLowerCase();
+        const platform = (navigator.platform || '').toLowerCase();
+        if (ua.includes('mac') || platform.includes('mac')) {
+          btnMac.classList.add('primary');
+        } else if (ua.includes('win') || platform.includes('win')) {
+          btnWin.classList.add('primary');
+        } else {
+          btnMac.classList.add('primary');
+        }
+
+        function formatSize(bytes) {
+          if (!bytes || bytes <= 0) return '';
+          return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+        }
+
+        function formatDate(iso) {
+          if (!iso) return '';
+          const d = new Date(iso);
+          if (Number.isNaN(d.getTime())) return '';
+          return d.toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+          });
+        }
+
+        fetch(API_URL, { headers: { Accept: 'application/vnd.github+json' } })
+          .then((res) => {
+            if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+            return res.json();
+          })
+          .then((release) => {
+            const assets = Array.isArray(release.assets) ? release.assets : [];
+            const tag = release.tag_name || release.name || 'Latest';
+            const published = formatDate(release.published_at);
+
+            versionEl.textContent = `Version ${tag.replace(/^v/i, '')}`;
+            if (published) dateEl.textContent = `Updated ${published}`;
+            if (release.html_url) releaseLink.href = release.html_url;
+
+            const macAsset =
+              assets.find((a) => /\.dmg$/i.test(a.name)) ||
+              assets.find((a) => /mac.*\.zip$/i.test(a.name));
+            const winAsset = assets.find((a) => /\.exe$/i.test(a.name));
+
+            if (macAsset && macAsset.browser_download_url) {
+              btnMac.href = macAsset.browser_download_url;
+              const size = formatSize(macAsset.size);
+              const arch = /arm64/i.test(macAsset.name)
+                ? 'Apple Silicon'
+                : /x64/i.test(macAsset.name)
+                ? 'Intel'
+                : 'macOS';
+              macMeta.textContent = [arch, '.dmg', size].filter(Boolean).join(' · ');
+            } else {
+              btnMac.href = release.html_url || FALLBACK_URL;
+              macMeta.textContent = 'View on GitHub Releases';
+            }
+
+            if (winAsset && winAsset.browser_download_url) {
+              btnWin.href = winAsset.browser_download_url;
+              const size = formatSize(winAsset.size);
+              winMeta.textContent = ['Windows 64-bit', '.exe', size]
+                .filter(Boolean)
+                .join(' · ');
+            } else {
+              btnWin.href = release.html_url || FALLBACK_URL;
+              winMeta.textContent = 'View on GitHub Releases';
+            }
+          })
+          .catch(() => {
+            versionEl.textContent = 'Latest release';
+            statusNote.textContent =
+              'Direct links could not be fetched right now—buttons open the latest GitHub release page.';
+            statusNote.hidden = false;
+          });
+      })();
+    </script>
+  </body>
+</html>

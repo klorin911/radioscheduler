@@ -1,12 +1,13 @@
 import { app, BrowserWindow, ipcMain, Menu, dialog } from 'electron'
-import { autoUpdater } from 'electron-updater'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import type { Dispatcher } from '../src/appTypes'
-import type { Column, Day, Schedule, TimeSlot } from '../src/constants'
+import { days as exportDays, timeSlots as exportTimeSlots, columns as exportColumns, type Column, type Day, type Schedule } from '../src/constants'
 import type { DailyDetailDoc } from '../src/appStorage'
+import type { UpdaterState } from '../src/updaterTypes'
+import { GitHubAppUpdater } from './updater'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -25,24 +26,9 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 
 let win: BrowserWindow | null
 let currentMenu: Menu | null = null
 let updateAvailable = false
+let appUpdater: GitHubAppUpdater | null = null
 
 const workbookTemplateFileName = 'Radio Week View Example.xlsm'
-const exportDays: Day[] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-const exportTimeSlots: TimeSlot[] = [
-  '0330-0530',
-  '0530-0730',
-  '0730-0930',
-  '0930-1130',
-  '1130-1330',
-  '1330-1530',
-  '1530-1730',
-  '1730-1930',
-  '1930-2130',
-  '2130-2330',
-  '2330-0130',
-  '0130-0330',
-]
-const exportColumns: Column[] = ['SW', 'CE', 'SE', 'NE', 'NW', 'MT', 'UT', 'RELIEF']
 const workbookColumns: Record<Column, string> = {
   SW: 'B',
   CE: 'C',
@@ -114,53 +100,104 @@ function columnNumber(column: string) {
   return column.split('').reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0)
 }
 
-function createCellInExistingRow(sheetXml: string, ref: string, value: string) {
-  const match = ref.match(/^([A-Z]+)(\d+)$/)
-  if (!match) return sheetXml
-  const [, column, row] = match
-  const rowPattern = new RegExp(`<row\\b(?=[^>]*\\br="${row}")[^>]*>[\\s\\S]*?<\\/row>`)
-  const rowXml = sheetXml.match(rowPattern)?.[0]
-  if (!rowXml) return sheetXml
+const CELL_PATTERN = /<c\b(?=[^>]*\br="([A-Z]+\d+)")[^>]*\/>|<c\b(?=[^>]*\br="([A-Z]+\d+)")[^>]*>[\s\S]*?<\/c>/g
+const ROW_PATTERN = /<row\b(?=[^>]*\br="(\d+)")[^>]*>[\s\S]*?<\/row>/g
 
-  const fallbackCell = rowXml.match(/<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/)?.[0] ?? `<c r="${ref}"/>`
-  const newCell = cellXml(ref, fallbackCell.replace(/\br="[^"]*"/, `r="${ref}"`), value)
-  const targetColumn = columnNumber(column)
-  const cells = [...rowXml.matchAll(/<c\b(?=[^>]*\br="([A-Z]+)\d+")[^>]*\/>|<c\b(?=[^>]*\br="([A-Z]+)\d+")[^>]*>[\s\S]*?<\/c>/g)]
-  const insertBefore = cells.find((cell) => columnNumber(cell[1] || cell[2]) > targetColumn)
-  const nextRowXml = insertBefore
-    ? rowXml.replace(insertBefore[0], `${newCell}${insertBefore[0]}`)
-    : rowXml.replace('</row>', `${newCell}</row>`)
+function applyCellUpdates(sheetXml: string, updates: Map<string, string>) {
+  if (updates.size === 0) return sheetXml
 
-  return sheetXml.replace(rowPattern, nextRowXml)
-}
+  const handled = new Set<string>()
+  let nextXml = sheetXml.replace(CELL_PATTERN, (match, ref1?: string, ref2?: string) => {
+    const ref = ref1 || ref2
+    if (!ref || !updates.has(ref)) return match
+    handled.add(ref)
+    return cellXml(ref, match, updates.get(ref) ?? '')
+  })
 
-function replaceCell(sheetXml: string, ref: string, value: string) {
-  const pattern = new RegExp(
-    `<c\\b(?=[^>]*\\br="${ref}")[^>]*\\/>|<c\\b(?=[^>]*\\br="${ref}")[^>]*>[\\s\\S]*?<\\/c>`
-  )
-  const existing = sheetXml.match(pattern)?.[0]
-  if (!existing) {
-    return createCellInExistingRow(sheetXml, ref, value)
+  if (handled.size === updates.size) {
+    return nextXml
   }
-  return sheetXml.replace(pattern, cellXml(ref, existing, value))
+
+  // Group any cells that did not exist in the template by row so we insert them in a single pass
+  const missingByRow = new Map<string, Array<{ ref: string; colNum: number; value: string }>>()
+  updates.forEach((value, ref) => {
+    if (handled.has(ref)) return
+    const match = ref.match(/^([A-Z]+)(\d+)$/)
+    if (!match) return
+    const [, col, row] = match
+    const entry = { ref, colNum: columnNumber(col), value }
+    const list = missingByRow.get(row)
+    if (list) list.push(entry)
+    else missingByRow.set(row, [entry])
+  })
+
+  if (missingByRow.size === 0) {
+    return nextXml
+  }
+
+  nextXml = nextXml.replace(ROW_PATTERN, (rowXml, rowNum: string) => {
+    const missing = missingByRow.get(rowNum)
+    if (!missing) return rowXml
+
+    missing.sort((a, b) => a.colNum - b.colNum)
+    const fallbackCell = rowXml.match(/<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/)?.[0] ?? '<c r="A1"/>'
+    const existingCells = [...rowXml.matchAll(CELL_PATTERN)]
+
+    let result = ''
+    let cursor = 0
+    let missingIdx = 0
+
+    for (const existing of existingCells) {
+      const existingRef = existing[1] || existing[2]
+      const existingColMatch = existingRef.match(/^([A-Z]+)/)
+      const existingColNum = existingColMatch ? columnNumber(existingColMatch[1]) : Number.POSITIVE_INFINITY
+      const matchIndex = existing.index ?? 0
+
+      let prefix = ''
+      while (missingIdx < missing.length && missing[missingIdx].colNum < existingColNum) {
+        const item = missing[missingIdx++]
+        prefix += cellXml(item.ref, fallbackCell.replace(/\br="[^"]*"/, `r="${item.ref}"`), item.value)
+      }
+
+      if (prefix) {
+        result += rowXml.slice(cursor, matchIndex) + prefix
+        cursor = matchIndex
+      }
+    }
+
+    if (missingIdx < missing.length) {
+      const closeIdx = rowXml.lastIndexOf('</row>')
+      if (closeIdx !== -1) {
+        let suffix = ''
+        while (missingIdx < missing.length) {
+          const item = missing[missingIdx++]
+          suffix += cellXml(item.ref, fallbackCell.replace(/\br="[^"]*"/, `r="${item.ref}"`), item.value)
+        }
+        result += rowXml.slice(cursor, closeIdx) + suffix + rowXml.slice(closeIdx)
+        return result
+      }
+    }
+
+    return result + rowXml.slice(cursor)
+  })
+
+  return nextXml
 }
 
-function fillRange(
-  sheetXml: string,
+function queueRange(
+  updates: Map<string, string>,
   startColumnCode: number,
   startRow: number,
   rowCount: number,
   columnCount: number,
   getValue: (rowIndex: number, columnIndex: number) => string
 ) {
-  let nextXml = sheetXml
   for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
     for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
       const ref = `${String.fromCharCode(startColumnCode + columnIndex)}${startRow + rowIndex}`
-      nextXml = replaceCell(nextXml, ref, getValue(rowIndex, columnIndex) ?? '')
+      updates.set(ref, getValue(rowIndex, columnIndex) ?? '')
     }
   }
-  return nextXml
 }
 
 function scheduleDetailDoc(day: Day, schedule: Schedule): DailyDetailDoc {
@@ -189,37 +226,38 @@ function scheduleDetailDoc(day: Day, schedule: Schedule): DailyDetailDoc {
 }
 
 function fillDetailSheet(sheetXml: string, day: Day, detail: DailyDetailDoc) {
+  const updates = new Map<string, string>()
   const gridHeaders = detail.grid?.headers?.length ? detail.grid.headers : [day, ...detailColumns]
-  let nextXml = fillRange(sheetXml, 65, 1, 1, 8, (_row, columnIndex) => gridHeaders[columnIndex] ?? '')
-  nextXml = fillRange(nextXml, 65, 2, 12, 8, (rowIndex, columnIndex) => {
+  queueRange(updates, 65, 1, 1, 8, (_row, columnIndex) => gridHeaders[columnIndex] ?? '')
+  queueRange(updates, 65, 2, 12, 8, (rowIndex, columnIndex) => {
     if (columnIndex === 0) return detail.grid?.rows?.[rowIndex]?.[0] ?? exportTimeSlots[rowIndex] ?? ''
     return detail.grid?.rows?.[rowIndex]?.[columnIndex] ?? ''
   })
 
-  nextXml = fillRange(nextXml, 65, 14, 1, 5, (_row, columnIndex) => detail.rosters?.headers?.[columnIndex] ?? '')
-  nextXml = fillRange(nextXml, 65, 15, 39, 5, (rowIndex, columnIndex) => (
+  queueRange(updates, 65, 14, 1, 5, (_row, columnIndex) => detail.rosters?.headers?.[columnIndex] ?? '')
+  queueRange(updates, 65, 15, 39, 5, (rowIndex, columnIndex) => (
     detail.rosters?.rows?.[rowIndex]?.[columnIndex] ?? ''
   ))
 
-  nextXml = replaceCell(nextXml, 'G18', detail.stabilizer?.headers?.[0] || 'STABILIZER')
-  nextXml = replaceCell(nextXml, 'H18', '')
-  nextXml = fillRange(nextXml, 70, 19, 10, 3, (rowIndex, columnIndex) => (
+  updates.set('G18', detail.stabilizer?.headers?.[0] || 'STABILIZER')
+  updates.set('H18', '')
+  queueRange(updates, 70, 19, 10, 3, (rowIndex, columnIndex) => (
     detail.stabilizer?.rows?.[rowIndex]?.[columnIndex] ?? ''
   ))
 
-  nextXml = replaceCell(nextXml, 'G29', detail.relief?.headers?.[0] || 'RELIEF')
-  nextXml = replaceCell(nextXml, 'H29', '')
-  nextXml = fillRange(nextXml, 71, 30, 6, 2, (rowIndex, columnIndex) => (
+  updates.set('G29', detail.relief?.headers?.[0] || 'RELIEF')
+  updates.set('H29', '')
+  queueRange(updates, 71, 30, 6, 2, (rowIndex, columnIndex) => (
     detail.relief?.rows?.[rowIndex]?.[columnIndex] ?? ''
   ))
 
-  nextXml = replaceCell(nextXml, 'G37', detail.teletype?.headers?.[0] || 'TELETYPE')
-  nextXml = replaceCell(nextXml, 'H37', '')
-  nextXml = fillRange(nextXml, 71, 38, 3, 2, (rowIndex, columnIndex) => (
+  updates.set('G37', detail.teletype?.headers?.[0] || 'TELETYPE')
+  updates.set('H37', '')
+  queueRange(updates, 71, 38, 3, 2, (rowIndex, columnIndex) => (
     detail.teletype?.rows?.[rowIndex]?.[columnIndex] ?? ''
   ))
 
-  return nextXml
+  return applyCellUpdates(sheetXml, updates)
 }
 
 function fillWorkbookTemplate(templatePath: string, payload: WorkbookExportPayload) {
@@ -234,8 +272,8 @@ function fillWorkbookTemplate(templatePath: string, payload: WorkbookExportPaylo
     throw new Error('Template is missing xl/vbaProject.bin')
   }
 
-  let sheetXml = strFromU8(masterSheet)
-  sheetXml = replaceCell(sheetXml, 'D4', payload.title.trim())
+  const masterUpdates = new Map<string, string>()
+  masterUpdates.set('D4', payload.title.trim())
 
   exportDays.forEach((day) => {
     const startRow = dayStartRows[day]
@@ -243,13 +281,12 @@ function fillWorkbookTemplate(templatePath: string, payload: WorkbookExportPaylo
       const rowNumber = startRow + slotIndex
       exportColumns.forEach((column) => {
         const ref = `${workbookColumns[column]}${rowNumber}`
-        const value = payload.schedule?.[day]?.[slot]?.[column] ?? ''
-        sheetXml = replaceCell(sheetXml, ref, value)
+        masterUpdates.set(ref, payload.schedule?.[day]?.[slot]?.[column] ?? '')
       })
     })
   })
 
-  workbook[masterSheetPath] = strToU8(sheetXml)
+  workbook[masterSheetPath] = strToU8(applyCellUpdates(strFromU8(masterSheet), masterUpdates))
 
   exportDays.forEach((day) => {
     const sheetPath = detailSheetPaths[day]
@@ -266,7 +303,10 @@ function fillWorkbookTemplate(templatePath: string, payload: WorkbookExportPaylo
 
 function safeWorkbookFileName(title: string) {
   const normalizedTitle = title.trim() || 'Radio Schedule'
-  const cleaned = normalizedTitle.replace(/[<>:"/\\|?*\x00-\x1F]/g, '').replace(/\s+/g, '-')
+  const withoutControlChars = Array.from(normalizedTitle)
+    .filter((ch) => ch.charCodeAt(0) >= 32)
+    .join('')
+  const cleaned = withoutControlChars.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, '-')
   return `${cleaned || 'Radio-Schedule'}.xlsm`
 }
 
@@ -285,20 +325,16 @@ function createMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Check for Updates',
-          click: async () => {
-            try {
-              await autoUpdater.checkForUpdates()
-            } catch (error) {
-              console.error('Error checking for updates:', error)
-            }
+          label: 'Check for Updates…',
+          click: () => {
+            openUpdaterDialogAndCheck()
           }
         },
         {
           label: 'Install Update',
           enabled: updateAvailable,
           click: () => {
-            autoUpdater.quitAndInstall()
+            void appUpdater?.installUpdate()
           }
         },
         { type: 'separator' },
@@ -374,6 +410,20 @@ function createMenu() {
       label: 'Help',
       submenu: [
         {
+          label: 'Check for Updates…',
+          click: () => {
+            openUpdaterDialogAndCheck()
+          }
+        },
+        {
+          label: 'Install Update',
+          enabled: updateAvailable,
+          click: () => {
+            void appUpdater?.installUpdate()
+          }
+        },
+        { type: 'separator' },
+        {
           label: 'About',
           click: () => {
             win?.webContents.send('menu:about')
@@ -409,65 +459,65 @@ function createWindow() {
   }
 }
 
-function setupAutoUpdater() {
-  // Configure updater behavior
-  autoUpdater.autoDownload = true
-  autoUpdater.autoInstallOnAppQuit = true
+function openUpdaterDialogAndCheck() {
+  win?.webContents.send('updater:open-dialog')
+  if (appUpdater) {
+    const status = appUpdater.getState().status
+    if (status !== 'downloading' && status !== 'verifying' && status !== 'installing' && status !== 'downloaded') {
+      void appUpdater.checkForUpdates({ silent: false })
+    }
+  }
+}
 
-  const send = (channel: string, payload?: unknown) => {
+function setupAutoUpdater() {
+  const sendState = (state: UpdaterState) => {
+    const nextReady = state.status === 'downloaded'
+    if (nextReady !== updateAvailable) {
+      updateAvailable = nextReady
+      updateMenu()
+    }
     try {
-      win?.webContents.send(channel, payload)
+      win?.webContents.send('updater:state', state)
     } catch {
       // noop: window may be closed between events
     }
   }
 
-  autoUpdater.on('checking-for-update', () => send('updater:status', { status: 'checking' }))
-  autoUpdater.on('update-available', (info) => {
-    updateAvailable = false // Not ready to install yet
-    updateMenu()
-    send('updater:status', { status: 'available', info })
-  })
-  autoUpdater.on('update-not-available', (info) => {
-    updateAvailable = false
-    updateMenu()
-    send('updater:status', { status: 'not-available', info })
-  })
-  autoUpdater.on('download-progress', (progress) => send('updater:progress', progress))
-  autoUpdater.on('error', (error) => {
-    updateAvailable = false
-    updateMenu()
-    send('updater:status', { status: 'error', error: String(error) })
-  })
-  autoUpdater.on('update-downloaded', (info) => {
-    updateAvailable = true // Now ready to install
-    updateMenu()
-    send('updater:status', { status: 'downloaded', info })
-    // You may prompt user on renderer side, then call 'updater:install'
+  appUpdater = new GitHubAppUpdater(sendState)
+
+  ipcMain.handle('updater:get-state', () => {
+    return appUpdater?.getState() ?? null
   })
 
-  // IPC handlers to control updates from renderer
   ipcMain.handle('updater:check', async () => {
-    await autoUpdater.checkForUpdates()
-    return true
+    if (!appUpdater) return null
+    return await appUpdater.checkForUpdates({ silent: false })
+  })
+
+  ipcMain.handle('updater:download', async () => {
+    if (!appUpdater) return null
+    return await appUpdater.downloadUpdate()
+  })
+
+  ipcMain.handle('updater:cancel-download', () => {
+    return appUpdater?.cancelDownload() ?? null
   })
 
   ipcMain.handle('updater:install', async () => {
-    autoUpdater.quitAndInstall()
-    return true
+    if (!appUpdater) {
+      return { started: false, message: 'Updater is not initialized.' }
+    }
+    return await appUpdater.installUpdate()
+  })
+
+  ipcMain.handle('updater:open-release-page', async (_: unknown, url?: string) => {
+    if (!appUpdater) return false
+    return await appUpdater.openReleasePage(url)
   })
 
   // Menu IPC handlers
   ipcMain.on('menu:export-workbook', () => {
     win?.webContents.send('menu:export-workbook')
-  })
-
-  ipcMain.on('menu:export-csv', () => {
-    win?.webContents.send('menu:export-csv')
-  })
-
-  ipcMain.on('menu:export-pdf', () => {
-    win?.webContents.send('menu:export-pdf')
   })
 }
 
@@ -528,13 +578,8 @@ ipcMain.handle('get-dispatchers', async () => {
   try {
     ensureDispatchersFileExists()
     const filePath = getUserDataFilePath()
-    console.log('Loading dispatchers from:', filePath)
-    
     const data = fs.readFileSync(filePath, 'utf-8')
-    // console.log('File content:', data) // Removed to avoid console spam
-    const parsed = JSON.parse(data)
-    console.log('Loaded dispatchers:', parsed.length, 'items')
-    return parsed
+    return JSON.parse(data)
   } catch (error) {
     console.error('Error loading dispatchers:', error)
     return []
@@ -545,27 +590,10 @@ ipcMain.handle('save-dispatchers', async (_: unknown, dispatchers: Dispatcher[])
   try {
     const filePath = getUserDataFilePath()
     const dirPath = path.dirname(filePath)
-    
-    console.log('Saving dispatchers to:', filePath)
-    console.log('Dispatchers to save:', dispatchers.length, 'items')
-    console.log('Directory exists:', fs.existsSync(dirPath))
-    
-    // Ensure directory exists
     if (!fs.existsSync(dirPath)) {
-      console.log('Creating directory:', dirPath)
       fs.mkdirSync(dirPath, { recursive: true })
     }
-    
-    const jsonContent = JSON.stringify(dispatchers, null, 2)
-    // console.log('Writing content:', jsonContent) // Removed to avoid console spam
-    fs.writeFileSync(filePath, jsonContent)
-    
-    // Verify the file was written
-    if (fs.existsSync(filePath)) {
-      const fileSize = fs.statSync(filePath).size
-      console.log('File written successfully, size:', fileSize, 'bytes')
-    }
-    
+    fs.writeFileSync(filePath, JSON.stringify(dispatchers, null, 2))
     return true
   } catch (error) {
     console.error('Error saving dispatchers:', error)
@@ -616,8 +644,10 @@ app.whenReady().then(() => {
   createMenu()
   createWindow()
   setupAutoUpdater()
-  // Only check in packaged builds to avoid dev spam
+  // Quietly check for updates after startup in packaged builds
   if (app.isPackaged) {
-    autoUpdater.checkForUpdatesAndNotify()
+    setTimeout(() => {
+      void appUpdater?.checkForUpdates({ silent: true })
+    }, 3000)
   }
 })

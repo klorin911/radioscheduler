@@ -18,7 +18,7 @@ export function applyRoundRobinFallback(
     if (d.isTrainee || d.traineeOf) return false;
     if (d.workDays && d.workDays.length > 0 && !d.workDays.includes(day)) {
       const prev = getPreviousDay(day);
-      const spilloverEligible = (d.shift === 'E' || d.shift === 'F') && d.workDays.includes(prev);
+      const spilloverEligible = d.shift === 'F' && d.workDays.includes(prev);
       if (!spilloverEligible) return false;
     }
     return true;
@@ -77,7 +77,7 @@ export function applyShiftAwareFallback(
     if (!d.workDays || d.workDays.length === 0) return true;
     if (d.workDays.includes(day)) return true;
     const prev = getPreviousDay(day);
-    return (d.shift === 'E' || d.shift === 'F') && d.workDays.includes(prev);
+    return d.shift === 'F' && d.workDays.includes(prev);
   });
 
   if (availableDispatchers.length === 0) {

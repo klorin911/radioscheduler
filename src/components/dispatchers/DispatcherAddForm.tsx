@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 interface Props {
   newShortName: string;
@@ -8,6 +8,8 @@ interface Props {
   onNameChange: (v: string) => void;
   onBadgeChange: (v: string) => void;
   onAdd: () => void;
+  onCancel: () => void;
+  duplicateId?: boolean;
 }
 
 const DispatcherAddForm: React.FC<Props> = ({
@@ -18,64 +20,63 @@ const DispatcherAddForm: React.FC<Props> = ({
   onNameChange,
   onBadgeChange,
   onAdd,
+  onCancel,
+  duplicateId,
 }) => {
-  const [expanded, setExpanded] = useState(false);
+  const canAdd = newShortName.trim().length > 0 && newName.trim().length > 0 && !duplicateId;
 
-  const canAdd = newShortName.trim().length > 0 && newName.trim().length > 0;
-
-  const handleShortNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    onShortNameChange(e.target.value.toUpperCase());
-  };
-
-  const handleAdd = () => {
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
     if (!canAdd) return;
     onAdd();
   };
 
   return (
-    <div className="add-dispatcher">
-      {!expanded ? (
-        <button
-          className="add-form-toggle"
-          onClick={() => setExpanded(true)}
-          type="button"
-        >
-          + Add dispatcher
-        </button>
-      ) : (
-        <div className="add-dispatcher-form">
+    <form className="add-dispatcher-bar" onSubmit={handleSubmit}>
+      <div className="add-dispatcher-fields">
+        <label className="inline-field">
+          <span>ID</span>
           <input
             type="text"
-            className="add-form-input add-dispatcher-input"
-            placeholder="ID"
+            autoFocus
+            className="roster-input"
+            placeholder="e.g. JSMITH"
             value={newShortName}
-            onChange={handleShortNameChange}
+            onChange={(e) => onShortNameChange(e.target.value.toUpperCase())}
           />
+        </label>
+        <label className="inline-field inline-field--grow">
+          <span>Name</span>
           <input
             type="text"
-            className="add-form-input add-dispatcher-input"
-            placeholder="Name"
+            className="roster-input"
+            placeholder="Full name"
             value={newName}
             onChange={(e) => onNameChange(e.target.value)}
           />
+        </label>
+        <label className="inline-field inline-field--narrow">
+          <span>Badge</span>
           <input
             type="text"
-            className="add-form-input add-dispatcher-input"
-            placeholder="Badge"
+            inputMode="numeric"
+            className="roster-input"
+            placeholder="Optional"
             value={newBadge}
             onChange={(e) => onBadgeChange(e.target.value)}
           />
-          <button
-            className="add-form-btn add-dispatcher-btn"
-            onClick={handleAdd}
-            disabled={!canAdd}
-            type="button"
-          >
-            Add
-          </button>
-        </div>
-      )}
-    </div>
+        </label>
+      </div>
+      <div className="add-dispatcher-actions">
+        {duplicateId && <span className="add-dispatcher-error">ID already exists</span>}
+        <button className="btn-ghost" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="btn-primary" type="submit" disabled={!canAdd}>
+          Add dispatcher
+        </button>
+      </div>
+    </form>
   );
 };
 
