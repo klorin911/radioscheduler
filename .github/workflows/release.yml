@@ -10,7 +10,7 @@ jobs:
   build-and-publish:
     strategy:
       matrix:
-        os: [macos-14, windows-latest]
+        os: [macos-latest, windows-latest]
       max-parallel: 1
     runs-on: ${{ matrix.os }}
     
@@ -54,7 +54,7 @@ jobs:
         shell: pwsh
 
       - name: Build and publish (macOS)
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-latest'
         run: |
           export CSC_IDENTITY_AUTO_DISCOVERY=false
           npm run publish:mac
