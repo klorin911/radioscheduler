@@ -1,491 +1,287 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo, useLayoutEffect } from 'react';
+import { useState, useRef, useId, useLayoutEffect, useMemo, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ExtendedDispatcher } from '../appTypes';
-import { Day, TimeSlot, Column } from '../constants';
-import { SHIFT_SLOTS, isEligibleOnDayForSlot } from '../solver/utils/shiftUtils';
-import { buildDispatcherLookup, type DispatcherLookup } from '../utils/dispatcherLookup';
+import { choices, type Review, type SlotContext, type Issue } from '../utils/coverage';
+import { resolveParticipants, type DispatcherLookup } from '../utils/dispatcherLookup';
 import DispatcherTooltip from './DispatcherTooltip';
 import '../styles/dispatcher-dropdown.css';
 
 interface Props {
   value: string;
-  dispatchers: ExtendedDispatcher[];
-  lookup?: DispatcherLookup;
-  onChange: (value: string) => void;
-  className?: string;
-  day?: Day;
-  timeSlot?: TimeSlot;
-  column?: Column;
-  disabled?: boolean;
-  status?: 'error' | 'warning';
-  statusReason?: string;
-  ariaLabel?: string;
-}
-
-type FlatOption = {
-  key: string;
   label: string;
-  value: string;
-  dispatcher?: ExtendedDispatcher;
-  effectiveShift?: string;
-};
-
-type MenuPosition = {
-  left: number;
-  width: number;
-  top?: number;
-  bottom?: number;
-  maxHeight: number;
-};
-
-function getEffectiveShift(
-  dispatcher: ExtendedDispatcher | undefined,
-  byId: Map<string, ExtendedDispatcher>
-): string | undefined {
-  if (!dispatcher) return undefined;
-  if (dispatcher.isTrainee && dispatcher.followTrainerSchedule && dispatcher.traineeOf) {
-    return byId.get(dispatcher.traineeOf)?.shift || dispatcher.shift;
-  }
-  return dispatcher.shift;
+  lookup: DispatcherLookup;
+  counts: Review['counts'];
+  slot?: SlotContext;
+  issue?: Issue;
+  reason?: string;
+  automatic?: boolean;
+  onChange: (value: string) => void;
 }
 
-const DispatcherDropdown: React.FC<Props> = React.memo(({
+// Keep native tab order; arrow navigation also works across disabled MT cells.
+function move(trigger: HTMLButtonElement, key: string) {
+  const row = trigger.closest('tr');
+  const col = trigger.closest('td')?.cellIndex;
+  const section = row?.parentElement as HTMLTableSectionElement | null;
+  if (!section || !row || col === undefined) return;
+  const dx = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0;
+  const dy = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0;
+  for (let i = 1; i <= Math.max(section.rows.length, row.cells.length); i++) {
+    const cell = section.rows[row.sectionRowIndex + i * dy]?.cells[col + i * dx];
+    if (!cell) return;
+    const next = cell.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    if (next) {
+      next.focus();
+      return;
+    }
+  }
+}
+
+export default function DispatcherDropdown({
   value,
-  dispatchers,
-  lookup: externalLookup,
+  label,
+  lookup,
+  counts,
+  slot,
+  issue,
+  reason,
+  automatic,
   onChange,
-  className,
-  day,
-  timeSlot,
-  column,
-  disabled,
-  status,
-  statusReason,
-  ariaLabel,
-}) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [isTyping, setIsTyping] = useState(false);
-  const [typingValue, setTypingValue] = useState('');
-  const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
-  const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
-
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const optionRefs = useRef<(HTMLDivElement | null)[]>([]);
-
-  const fallbackLookup = useMemo(
-    () => (externalLookup ? null : buildDispatcherLookup(dispatchers)),
-    [externalLookup, dispatchers]
-  );
-  const lookup = externalLookup ?? fallbackLookup!;
-
-  const closeDropdown = useCallback(() => {
-    setIsOpen(false);
-    setIsTyping(false);
-    setTypingValue('');
-    setHighlightedIndex(null);
-  }, []);
-
-  const handleSelect = useCallback((dispatcherName: string) => {
-    onChange(dispatcherName);
-    closeDropdown();
-  }, [onChange, closeDropdown]);
-
-  // Compute viewport-aware menu position
-  const updateMenuPosition = useCallback(() => {
-    const trigger = dropdownRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    const margin = 8;
-    const preferredMaxHeight = 240;
-    const spaceBelow = window.innerHeight - rect.bottom - margin;
-    const spaceAbove = rect.top - margin;
-    const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
-    const width = Math.max(rect.width, 136);
-    const left = Math.max(margin, Math.min(window.innerWidth - width - margin, rect.left));
-
-    if (openUpward) {
-      setMenuPosition({
-        left,
-        width,
-        bottom: window.innerHeight - rect.top + 2,
-        maxHeight: Math.min(preferredMaxHeight, Math.max(120, spaceAbove - 4)),
-      });
-    } else {
-      setMenuPosition({
-        left,
-        width,
-        top: rect.bottom + 2,
-        maxHeight: Math.min(preferredMaxHeight, Math.max(120, spaceBelow - 4)),
-      });
+}: Props) {
+  const [query, setQuery] = useState<string | null>(null);
+  const [index, setIndex] = useState(0);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const list = useId();
+  const open = query !== null;
+  const options = useMemo(() => (open ? choices(lookup, counts, slot) : []), [open, lookup, counts, slot]);
+  const term = query?.trim().toLowerCase();
+  const filtered = term
+    ? options.filter((o) => `${o.value} ${o.name}`.toLowerCase().includes(term))
+    : options;
+  const active = filtered[index];
+  const person = value ? resolveParticipants(value, lookup)[0] : undefined;
+  const close = () => {
+    setQuery(null);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  function select(i: number) {
+    const item = filtered[i];
+    if (!item || item.blocked) return;
+    if (item.value !== value) {
+      if (item.group === 2 && !window.confirm(`${item.hint}. Assign ${item.value} anyway?`)) return;
+      onChange(item.value);
     }
-  }, []);
-
+    close();
+  }
   useLayoutEffect(() => {
-    if (!isOpen) return;
-    updateMenuPosition();
-    const handleReposition = () => updateMenuPosition();
-    window.addEventListener('resize', handleReposition);
-    window.addEventListener('scroll', handleReposition, true);
+    if (!open) return;
+    const el = menu.current!;
+    const anchor = trigger.current!;
+    const place = () => {
+      const r = anchor.getBoundingClientRect();
+      const above = r.top > innerHeight - r.bottom && innerHeight - r.bottom < 380;
+      el.style.left = `${Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, r.left))}px`;
+      el.style.top = above ? 'auto' : `${r.bottom + 3}px`;
+      el.style.bottom = above ? `${innerHeight - r.top + 3}px` : 'auto';
+      el.style.maxHeight = `${Math.min(385, (above ? r.top : innerHeight - r.bottom) - 12)}px`;
+    };
+    const outside = (e: Event) => {
+      if (!el.contains(e.target as Node) && !anchor.contains(e.target as Node)) setQuery(null);
+    };
+    place();
+    el.querySelector('input')?.focus({ preventScroll: true });
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
     return () => {
-      window.removeEventListener('resize', handleReposition);
-      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
     };
-  }, [isOpen, updateMenuPosition]);
-
-  // Only build filtered options when the dropdown is actually open
-  const flatOptions = useMemo<FlatOption[]>(() => {
-    if (!isOpen) return [];
-
-    const searchTerm = typingValue.toLowerCase().trim();
-
-    const filtered = !searchTerm
-      ? dispatchers
-      : dispatchers.filter((dispatcher) => {
-          const idStartsWith = dispatcher.id.toLowerCase().startsWith(searchTerm);
-          const nameStartsWith = !!dispatcher.name && dispatcher.name.toLowerCase().startsWith(searchTerm);
-          if (idStartsWith || nameStartsWith) return true;
-
-          // Also include a trainer if any of their present trainees match the search
-          if (!dispatcher.isTrainee && !dispatcher.traineeOf && day && timeSlot && column !== 'UT') {
-            const trainees = lookup.traineesByTrainerId.get(dispatcher.id);
-            if (!trainees || trainees.length === 0) return false;
-            return trainees.some((t) => {
-              if (!isEligibleOnDayForSlot(t, day, timeSlot, dispatcher)) return false;
-              const effShift = (t.followTrainerSchedule && dispatcher.shift) ? dispatcher.shift : t.shift;
-              if (effShift && !(SHIFT_SLOTS[effShift] || []).includes(timeSlot)) return false;
-              return (
-                t.id.toLowerCase().startsWith(searchTerm) ||
-                (t.name || '').toLowerCase().startsWith(searchTerm)
-              );
-            });
-          }
-
-          return false;
-        });
-
-    const flat: FlatOption[] = [{ key: 'none', label: '(None)', value: '' }];
-
-    for (const dispatcher of filtered) {
-      const uniqueKey = `${dispatcher.badgeNumber}-${dispatcher.id}`;
-      flat.push({
-        key: `d-${uniqueKey}`,
-        label: dispatcher.id,
-        value: dispatcher.id,
-        dispatcher,
-        effectiveShift: getEffectiveShift(dispatcher, lookup.byId),
-      });
-
-      if (column !== 'UT') {
-        let trainees = lookup.traineesByTrainerId.get(dispatcher.id);
-        if (trainees && trainees.length > 0) {
-          if (searchTerm) {
-            const trainerMatches =
-              dispatcher.id.toLowerCase().startsWith(searchTerm) ||
-              (dispatcher.name || '').toLowerCase().startsWith(searchTerm);
-            if (!trainerMatches) {
-              trainees = trainees.filter(
-                (t) =>
-                  t.id.toLowerCase().startsWith(searchTerm) ||
-                  (t.name || '').toLowerCase().startsWith(searchTerm)
-              );
-            }
-          }
-          for (const t of trainees) {
-            const pairValue = `${dispatcher.id}/${t.id}`;
-            flat.push({
-              key: `pair-${uniqueKey}-${t.badgeNumber}-${t.id}`,
-              label: pairValue,
-              value: pairValue,
-            });
-          }
-        }
-      }
-    }
-
-    return flat;
-  }, [isOpen, typingValue, dispatchers, lookup, day, timeSlot, column]);
-
-  // Close dropdown when clicking outside — checks both trigger and portal menu
-  useEffect(() => {
-    if (!isOpen && !isTyping) return;
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      const inTrigger = dropdownRef.current?.contains(target);
-      const inMenu = menuRef.current?.contains(target);
-      if (!inTrigger && !inMenu) {
-        closeDropdown();
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isOpen, isTyping, closeDropdown]);
-
-  // Unified keyboard handler for both the button and hidden input
-  const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) {
-      event.preventDefault();
-      return;
-    }
-
-    if (isOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-      event.preventDefault();
-      setIsTyping(true);
-      setHighlightedIndex((prev) => {
-        if (flatOptions.length === 0) return null;
-        const startAt = prev === null ? (flatOptions[0]?.label === '(None)' && flatOptions.length > 1 ? 1 : 0) : prev;
-        return event.key === 'ArrowDown'
-          ? Math.min(startAt + 1, flatOptions.length - 1)
-          : Math.max(startAt - 1, 0);
-      });
-      return;
-    }
-
-    if (event.key.length === 1 || event.key === 'Backspace') {
-      event.preventDefault();
-      if (!isTyping) {
-        setIsTyping(true);
-        setIsOpen(true);
-        setTypingValue(event.key === 'Backspace' ? '' : event.key);
-      } else {
-        setTypingValue((prev) => (event.key === 'Backspace' ? prev.slice(0, -1) : prev + event.key));
-      }
-      inputRef.current?.focus();
-      return;
-    }
-
-    if (event.key === 'Enter') {
-      if (isOpen && highlightedIndex !== null && flatOptions[highlightedIndex]) {
-        handleSelect(flatOptions[highlightedIndex].value);
-        event.preventDefault();
-        return;
-      }
-      if (isTyping) {
-        const searchTerm = typingValue.toLowerCase().trim();
-        if (searchTerm && column !== 'UT') {
-          for (const [trainerId, trainees] of lookup.traineesByTrainerId) {
-            const match = trainees.find(
-              (t) =>
-                t.id.toLowerCase().startsWith(searchTerm) ||
-                (t.name || '').toLowerCase().startsWith(searchTerm)
-            );
-            if (match) {
-              handleSelect(`${trainerId}/${match.id}`);
-              event.preventDefault();
-              return;
-            }
-          }
-        }
-
-        const match = dispatchers.find(
-          (d) =>
-            d.id.toLowerCase().startsWith(searchTerm) ||
-            (d.name && d.name.toLowerCase().startsWith(searchTerm))
-        );
-        if (match) handleSelect(match.id);
-        event.preventDefault();
-        return;
-      }
-    }
-
-    if (event.key === 'Escape') {
-      closeDropdown();
-      event.preventDefault();
-    }
-  }, [disabled, isOpen, isTyping, typingValue, highlightedIndex, flatOptions, column, lookup, dispatchers, handleSelect, closeDropdown]);
-
-  const handleButtonClick = useCallback(() => {
-    if (disabled) return;
-    setIsOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setIsTyping(false);
-        setTypingValue('');
-        setTimeout(() => {
-          inputRef.current?.focus();
-        }, 0);
-      } else {
-        setIsTyping(false);
-        setTypingValue('');
-        setHighlightedIndex(null);
-      }
-      return next;
-    });
-  }, [disabled]);
-
-  const selectedDispatcher = useMemo(() => {
-    if (!value) return null;
-    const base = value.includes('/') ? value.split('/')[0].trim() : value.trim();
-    return lookup.byIdentifier.get(base) ?? null;
-  }, [value, lookup]);
-
-  const selectedEffectiveShift = useMemo(
-    () => getEffectiveShift(selectedDispatcher ?? undefined, lookup.byId),
-    [selectedDispatcher, lookup]
-  );
-
-  const displayLabel = useMemo(() => {
-    if (isTyping) return typingValue;
-
-    if (value && value.includes('/')) {
-      const [a, b] = value.split('/').map((s) => s.trim());
-      const toId = (part: string) => lookup.byIdentifier.get(part)?.id ?? part;
-      return b ? `${toId(a)}/${toId(b)}` : toId(a);
-    }
-
-    if (!selectedDispatcher) return value || '';
-    return selectedDispatcher.id;
-  }, [selectedDispatcher, isTyping, typingValue, value, lookup]);
-
-  const computedAriaLabel = useMemo(() => {
-    if (ariaLabel) return ariaLabel;
-    const assigned = displayLabel || 'Unassigned';
-    if (timeSlot && column) {
-      return `${timeSlot} ${column}: ${assigned}`;
-    }
-    return assigned;
-  }, [ariaLabel, timeSlot, column, displayLabel]);
-
-  // Keep highlighted option scrolled into view
-  useEffect(() => {
-    if (!isOpen || highlightedIndex === null) return;
-    const el = optionRefs.current[highlightedIndex];
-    if (el && el.scrollIntoView) {
-      el.scrollIntoView({ block: 'nearest' });
-    }
-  }, [isOpen, highlightedIndex]);
-
-  // Reset highlight to first valid row when options list changes while open
-  useEffect(() => {
-    if (!isOpen) return;
-    if (flatOptions.length === 0) {
-      setHighlightedIndex(null);
-      return;
-    }
-    const first = flatOptions[0]?.label === '(None)' && flatOptions.length > 1 ? 1 : 0;
-    setHighlightedIndex(first);
-  }, [isOpen, flatOptions]);
-
-  const triggerButton = (
+  }, [open]);
+  useLayoutEffect(() => {
+    if (open) document.getElementById(`${list}-${index}`)?.scrollIntoView({ block: 'nearest' });
+  }, [index, open, list, query]);
+  function keyDown(e: KeyboardEvent<HTMLButtonElement>) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key.startsWith('Arrow')) move(e.currentTarget, e.key);
+    else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (value) onChange('');
+    } else if (e.key.length === 1 && e.key !== ' ') {
+      setIndex(0);
+      setQuery(e.key);
+    } else return;
+    e.preventDefault();
+  }
+  const button = (
     <button
       type="button"
-      className={`dropdown-button ${value ? 'filled' : 'empty'}${isOpen ? ' open' : ''}${disabled ? ' disabled' : ''}`}
-      onClick={handleButtonClick}
-      tabIndex={0}
-      disabled={!!disabled}
-      aria-label={computedAriaLabel}
+      ref={trigger}
+      className={`dropdown-button ${issue ?? ''}`}
+      aria-expanded={open}
       aria-haspopup="listbox"
-      aria-expanded={isOpen}
+      aria-label={`${label}: ${value || 'Unassigned'}${reason ? `, ${reason}` : ''}`}
+      onClick={() => {
+        setIndex(0);
+        setQuery(open ? null : '');
+      }}
+      onKeyDown={keyDown}
     >
-      <span className="dropdown-value">{isTyping ? typingValue : displayLabel}</span>
-      <span className="dropdown-arrow" aria-hidden="true">
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-          <path d="M2.5 3.75L5 6.25L7.5 3.75" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+      {issue === 'conflict' && (
+        <span className="cell-symbol" aria-hidden>
+          !
+        </span>
+      )}
+      <span className="cell-id">
+        {value || (
+          <span className="add-cell" aria-hidden>
+            +
+          </span>
+        )}
       </span>
+      {issue === 'adjustment' && (
+        <svg className="cell-symbol" aria-hidden="true" width="12" height="12" viewBox="0 0 16 16"
+          fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <circle cx="8" cy="8" r="6.5" />
+          <path d="M8 4v4l2.5 1.5" />
+        </svg>
+      )}
+      {issue === 'preference' && (
+        <span className="cell-symbol" aria-hidden>
+          △
+        </span>
+      )}
     </button>
   );
-
   return (
-    <div
-      className={`dispatcher-dropdown ${className || ''} ${disabled ? 'disabled' : ''}`.trim()}
-      ref={dropdownRef}
-      onKeyDown={handleKeyDown}
-    >
-      <input
-        ref={inputRef}
-        type="text"
-        value={typingValue}
-        readOnly
-        tabIndex={-1}
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          left: '-9999px',
-          opacity: 0,
-          pointerEvents: 'none',
-        }}
-      />
-
-      {!isOpen && selectedDispatcher ? (
-        <DispatcherTooltip
-          dispatcher={selectedDispatcher}
-          effectiveShift={selectedEffectiveShift}
-          status={status}
-          statusReason={statusReason}
-        >
-          {triggerButton}
-        </DispatcherTooltip>
-      ) : (
-        triggerButton
-      )}
-
-      {isOpen && !disabled && menuPosition &&
+    <>
+      <DispatcherTooltip
+        dispatcher={person}
+        hidden={open}
+        status={issue === 'conflict' ? 'error' : issue === 'adjustment' ? 'info' : 'warning'}
+        statusReason={reason}
+      >
+        {button}
+      </DispatcherTooltip>
+      {open &&
         createPortal(
           <div
-            ref={menuRef}
-            className="dropdown-options"
-            role="listbox"
-            style={{
-              position: 'fixed',
-              left: menuPosition.left,
-              width: menuPosition.width,
-              top: menuPosition.top,
-              bottom: menuPosition.bottom,
-              maxHeight: menuPosition.maxHeight,
-              zIndex: 1100,
+            className="picker"
+            ref={menu}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                e.preventDefault();
+                close();
+              }
+              if (e.key === 'Tab') close();
             }}
           >
-            {flatOptions.length === 0 ? (
-              <div className="dropdown-option disabled">
-                <span>No matches</span>
-              </div>
-            ) : (
-              flatOptions.map((opt, idx) => {
-                const isSelected = value === opt.value;
-                const isHighlighted = highlightedIndex === idx;
-                const content = (
-                  <div
-                    ref={(el) => {
-                      optionRefs.current[idx] = el;
-                    }}
-                    key={opt.key}
-                    role="option"
-                    aria-selected={isSelected}
-                    className={`dropdown-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`}
-                    data-index={idx}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      handleSelect(opt.value);
-                    }}
-                  >
-                    <span>{opt.label}</span>
-                  </div>
-                );
-
-                if (opt.dispatcher) {
-                  return (
-                    <DispatcherTooltip
-                      key={opt.key}
-                      dispatcher={opt.dispatcher}
-                      effectiveShift={opt.effectiveShift}
-                    >
-                      {content}
-                    </DispatcherTooltip>
+            <div className="picker-heading">
+              <strong>{label}</strong>
+              {automatic && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    onChange(value);
+                    close();
+                  }}
+                >
+                  Keep on rerun
+                </button>
+              )}
+              {value && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  tabIndex={-1}
+                  title="Delete clears this assignment from the grid"
+                  onClick={() => {
+                    onChange('');
+                    close();
+                  }}
+                >
+                  Clear {value}
+                </button>
+              )}
+            </div>
+            {value && reason && <div className={`picker-reason ${issue}`}>{reason}</div>}
+            <input
+              role="combobox"
+              aria-label="Search dispatchers by name or ID"
+              aria-autocomplete="list"
+              aria-controls={list}
+              aria-expanded="true"
+              aria-activedescendant={active ? `${list}-${index}` : undefined}
+              placeholder="Search name or ID…"
+              value={query}
+              onChange={(e) => {
+                setIndex(0);
+                setQuery(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setIndex((i) =>
+                    Math.max(0, Math.min(filtered.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))),
                   );
+                } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  select(index);
                 }
-                return content;
-              })
-            )}
+              }}
+            />
+            <div className="picker-list" role="listbox" aria-label="Dispatcher choices" id={list}>
+              {filtered.map((o, i) => (
+                <div key={o.value} role="presentation">
+                  {filtered[i - 1]?.group !== o.group && (
+                    <div className="picker-group">
+                      {
+                        [
+                          'Recommended',
+                          slot ? 'Available' : 'Dispatchers',
+                          'Check availability',
+                        ][o.group]
+                      }
+                    </div>
+                  )}
+                  <div
+                    role="option"
+                    id={`${list}-${i}`}
+                    aria-selected={value === o.value}
+                    aria-disabled={o.blocked}
+                    className={`picker-option ${i === index ? 'highlighted' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => select(i)}
+                  >
+                    <span>
+                      <b>{o.value}</b> {o.name}
+                    </span>
+                    <small>
+                      {o.shift ? `Shift ${o.shift} · ` : ''}
+                      {o.load} {o.load === 1 ? 'slot' : 'slots'}
+                    </small>
+                    {o.hint && (
+                      <small className={`hint group-${o.group}`}>
+                        {o.hint}
+                        {o.group === 2 && !o.blocked ? ' · Override…' : ''}
+                      </small>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {!filtered.length && (
+                <div className="picker-group" role="status">
+                  {options.length ? 'No matching dispatchers' : 'No dispatchers yet.'}
+                </div>
+              )}
+            </div>
           </div>,
-          document.body
+          document.body,
         )}
-    </div>
+    </>
   );
-});
-
-DispatcherDropdown.displayName = 'DispatcherDropdown';
-
-export default DispatcherDropdown;
+}

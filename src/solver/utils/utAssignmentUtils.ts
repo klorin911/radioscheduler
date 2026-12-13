@@ -1,7 +1,7 @@
 import { Day, days, TimeSlot, timeSlots } from '../../constants';
 import { ExtendedDispatcher } from '../../appTypes';
 import { getSeniorityRank } from '../../utils/dispatcherLookup';
-import { ScheduleDay } from '../solverTypes';
+import type { ScheduleDay, WeekEdges } from '../solverTypes';
 import { getEligibleSlots, isEligibleOnDayForSlot, isSlotInShift } from './shiftUtils';
 import { isDispatcherInTimeslot } from './scheduleOps';
 
@@ -24,12 +24,13 @@ function isDispatcherEligibleForUtSlot(
   dispatcher: ExtendedDispatcher,
   weekSchedule: Record<Day, ScheduleDay>,
   day: Day,
-  slot: TimeSlot
+  slot: TimeSlot,
+  edges: WeekEdges,
 ): boolean {
   const daySchedule = weekSchedule[day];
   if (!daySchedule) return false;
   if (!isSlotInShift(dispatcher, slot)) return false;
-  if (!isEligibleOnDayForSlot(dispatcher, day, slot)) return false;
+  if (!isEligibleOnDayForSlot(dispatcher, day, slot, undefined, edges)) return false;
   if (isDispatcherInTimeslot(dispatcher.id, daySchedule, slot)) return false;
   return true;
 }
@@ -42,7 +43,8 @@ function isDispatcherEligibleForUtSlot(
 export function assignUTSlots(
   weekSchedule: Record<Day, ScheduleDay>,
   dispatchers: ExtendedDispatcher[],
-  lockedUtSlots: ReadonlySet<string> = new Set()
+  edges: WeekEdges = {},
+  phase: 'primary' | 'extra' | 'both' = 'both',
 ): void {
   log('[UT Assignment] Starting UT slot assignment for the week');
 
@@ -80,10 +82,10 @@ export function assignUTSlots(
     .sort((a, b) => getSeniorityRank(a) - getSeniorityRank(b));
 
   // Assign one UT slot to every eligible dispatcher who doesn't already have one
-  assignPrimaryUTSlots(weekSchedule, sortedDispatchers, utAssignments, dayUtCounts, lockedUtSlots);
+  if (phase !== 'extra') assignPrimaryUTSlots(weekSchedule, sortedDispatchers, utAssignments, dayUtCounts, edges);
 
   // Assign remaining open UT slots fairly to volunteers
-  assignExtraUTSlots(weekSchedule, sortedDispatchers, utAssignments);
+  if (phase !== 'primary') assignExtraUTSlots(weekSchedule, sortedDispatchers, utAssignments, edges);
 
   log('[UT Assignment] UT slot assignment complete');
 }
@@ -99,7 +101,7 @@ function assignPrimaryUTSlots(
   sortedDispatchers: ExtendedDispatcher[],
   utAssignments: Map<string, number>,
   dayUtCounts: Record<Day, number>,
-  lockedUtSlots: ReadonlySet<string>
+  edges: WeekEdges,
 ): void {
   const byId = new Map<string, ExtendedDispatcher>(sortedDispatchers.map((d) => [d.id, d]));
 
@@ -110,7 +112,6 @@ function assignPrimaryUTSlots(
     if (!daySchedule) continue;
     for (const slot of timeSlots) {
       const key = makeSlotKey(day, slot);
-      if (lockedUtSlots.has(key)) continue;
       if (daySchedule[slot]['UT'] && daySchedule[slot]['UT'].trim().length > 0) continue;
       allOpenUtSlots.push({ key, day, slot });
     }
@@ -124,7 +125,7 @@ function assignPrimaryUTSlots(
   for (const dispatcher of unmatched) {
     const eligibleSlotOrder = new Map(getEligibleSlots(dispatcher).map((s, idx) => [s, idx]));
     const candidates = allOpenUtSlots
-      .filter(({ day, slot }) => isDispatcherEligibleForUtSlot(dispatcher, weekSchedule, day, slot))
+      .filter(({ day, slot }) => isDispatcherEligibleForUtSlot(dispatcher, weekSchedule, day, slot, edges))
       .sort((a, b) => {
         const dayDiff = days.indexOf(a.day) - days.indexOf(b.day);
         if (dayDiff !== 0) return dayDiff;
@@ -146,6 +147,7 @@ function assignPrimaryUTSlots(
 
       const currentOwner = slotOwner.get(cand.key);
       if (!currentOwner || tryAugment(currentOwner, visitedSlots)) {
+        if (!currentOwner) dayUtCounts[cand.day]++;
         slotOwner.set(cand.key, dispatcherId);
         return true;
       }
@@ -175,7 +177,7 @@ function assignPrimaryUTSlots(
     // Augmenting path: shift movable UT assignments to accommodate this dispatcher
     const visited = new Set<string>();
     if (tryAugment(dispatcher.id, visited)) {
-      // Recount dayUtCounts isn't strictly necessary, just keep going
+
       log(`[UT Assignment] Assigned ${dispatcher.id} via augmenting path`);
     } else {
       warn(`[UT Assignment] Could not assign UT slot to ${dispatcher.id} - no augmenting path found`);
@@ -199,7 +201,8 @@ function assignPrimaryUTSlots(
 function assignExtraUTSlots(
   weekSchedule: Record<Day, ScheduleDay>,
   sortedDispatchers: ExtendedDispatcher[],
-  utAssignments: Map<string, number>
+  utAssignments: Map<string, number>,
+  edges: WeekEdges,
 ): void {
   const remainingSlots: UtSlotRef[] = [];
   for (const day of days) {
@@ -236,7 +239,7 @@ function assignExtraUTSlots(
     let bestCount = Number.POSITIVE_INFINITY;
 
     for (const dispatcher of extraUtDispatchers) {
-      if (!isDispatcherEligibleForUtSlot(dispatcher, weekSchedule, day, slot)) continue;
+      if (!isDispatcherEligibleForUtSlot(dispatcher, weekSchedule, day, slot, edges)) continue;
       const count = utAssignments.get(dispatcher.id) || 0;
       if (count < bestCount) {
         bestCount = count;

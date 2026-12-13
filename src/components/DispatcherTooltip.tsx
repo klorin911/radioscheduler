@@ -4,11 +4,12 @@ import { ExtendedDispatcher } from '../appTypes';
 import '../styles/tooltip.css';
 
 interface Props {
-  dispatcher: ExtendedDispatcher;
+  dispatcher?: ExtendedDispatcher;
   children: React.ReactNode;
   effectiveShift?: string;
-  status?: 'error' | 'warning';
+  status?: 'error' | 'warning' | 'info';
   statusReason?: string;
+  hidden?: boolean;
 }
 
 const DispatcherTooltip: React.FC<Props> = ({
@@ -17,6 +18,7 @@ const DispatcherTooltip: React.FC<Props> = ({
   effectiveShift,
   status,
   statusReason,
+  hidden,
 }) => {
   const [isVisible, setIsVisible] = useState(false);
   const [placement, setPlacement] = useState<{ x: number; y: number; below: boolean }>({
@@ -77,7 +79,7 @@ const DispatcherTooltip: React.FC<Props> = ({
       onBlur={handleBlur}
     >
       {children}
-      {isVisible &&
+      {dispatcher && !hidden && isVisible &&
         createPortal(
           <div
             className={`dispatcher-tooltip${placement.below ? ' below' : ''}`}

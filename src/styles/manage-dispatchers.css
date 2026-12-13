@@ -375,7 +375,7 @@
   cursor: pointer;
 }
 
-.checkbox-row input[type="checkbox"] {
+.checkbox-row input[type='checkbox'] {
   width: 15px;
   height: 15px;
   margin: 0;
@@ -665,7 +665,10 @@
 .import-table-header,
 .import-table-row {
   display: grid;
-  grid-template-columns: 88px minmax(140px, 1.1fr) minmax(140px, 1.1fr) minmax(180px, 1.5fr) minmax(120px, 0.9fr);
+  grid-template-columns: 88px minmax(140px, 1.1fr) minmax(140px, 1.1fr) minmax(180px, 1.5fr) minmax(
+      120px,
+      0.9fr
+    );
   align-items: center;
   gap: var(--space-3);
   padding: 0 var(--space-4);
@@ -754,10 +757,71 @@
     grid-template-columns: 80px minmax(120px, 1fr) 52px 70px 24px;
   }
 
-  .roster-table-header span:nth-child(4),
-  .roster-table-header span:nth-child(6),
+  .roster-table-header button:nth-child(4),
+  .roster-table-header button:nth-child(6),
   .roster-col-days,
   .roster-col-role {
     display: none;
   }
+}
+.manage-dispatchers-container {
+  height: 100%;
+  min-height: 0;
+}
+.roster-list {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.roster-toolbar-left {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.roster-search-wrap {
+  max-width: 310px;
+  flex: 1 1 220px;
+}
+.roster-filter {
+  height: 32px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.roster-actions {
+  position: relative;
+}
+.roster-actions summary {
+  cursor: pointer;
+  color: var(--text-weak);
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.roster-actions .more-menu-popover {
+  min-width: 213px;
+}
+.roster-actions button {
+  text-align: left;
+  width: 100%;
+}
+.roster-table-header {
+  min-height: 34px;
+  padding-right: 24px;
+}
+.roster-table-header button {
+  color: var(--text-weak);
+  text-align: left;
+  border: 0;
+  padding: 5px 0;
+}
+.roster-table-header button:hover {
+  color: var(--text);
+}
+.editor-hint {
+  font-size: 12px;
+  color: var(--text-weak);
+  margin: 0 0 5px;
 }

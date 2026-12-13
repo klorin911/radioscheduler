@@ -1,16 +1,14 @@
 import { Day, Schedule, columns, timeSlots, Column } from '../constants';
 import type { DailyDetailDoc, DailyDetailGrid } from '../appStorage';
 import type { ExtendedDispatcher } from '../appTypes';
+import { buildDispatcherLookup, resolveParticipants } from './dispatcherLookup';
 
 // Default: exclude RELIEF from the top grid as it is typically empty in the detail sheet
 export const detailColumns: Column[] = columns.filter((c) => c !== 'RELIEF') as Column[];
 
 export function buildDailyDetailGrid(day: Day, schedule: Schedule): DailyDetailGrid {
   const headers = [String(day), ...detailColumns];
-  const rows = timeSlots.map((slot) => [
-    slot,
-    ...detailColumns.map((c) => schedule[day][slot][c] || ''),
-  ]);
+  const rows = timeSlots.map((slot) => [slot, ...detailColumns.map((c) => schedule[day][slot][c] || '')]);
   return { headers, rows };
 }
 
@@ -18,39 +16,29 @@ function rosterHeaders(): string[] {
   return ['A SHIFT', 'B SHIFT', 'C SHIFT', 'E SHIFT', 'F SHIFT'];
 }
 
-// Extract a set of dispatcher IDs that appear anywhere in the schedule for a given day
-function workingIdsForDay(day: Day, schedule: Schedule, dispatchers: ExtendedDispatcher[]): Set<string> {
-  const validIds = new Set(dispatchers.map((d) => String(d.id || '').toUpperCase()));
-  const seen = new Set<string>();
-  timeSlots.forEach((slot) => {
-    columns.forEach((col) => {
-      const raw = schedule[day][slot][col];
-      if (!raw) return;
-      // Split on any non-letter to capture tokens like "KELL/AYAN (T)"
-      const tokens = String(raw)
-        .toUpperCase()
-        .split(/[^A-Z]+/)
-        .filter(Boolean);
-      tokens.forEach((t) => {
-        if (validIds.has(t)) seen.add(t);
-      });
-    });
-  });
-  return seen;
-}
-
 // Build rosters for the day: include only people working that day, ordered by seniority
-function buildRosters(day: Day, schedule: Schedule, dispatchers: ExtendedDispatcher[]): { headers: string[]; rows: string[][] } {
-  const working = workingIdsForDay(day, schedule, dispatchers);
+function buildRosters(
+  day: Day,
+  schedule: Schedule,
+  dispatchers: ExtendedDispatcher[],
+): { headers: string[]; rows: string[][] } {
+  const lookup = buildDispatcherLookup(dispatchers);
+  const working = new Set<string>();
+  for (const slot of timeSlots)
+    for (const column of columns) {
+      for (const d of resolveParticipants(schedule[day][slot][column], lookup)) working.add(d.id);
+    }
   type Item = { id: string; name: string; seniority: number };
   const groups: Record<'A' | 'B' | 'C' | 'E' | 'F', Item[]> = { A: [], B: [], C: [], E: [], F: [] };
 
   dispatchers.forEach((d) => {
-    const id = String(d.id || '').toUpperCase();
+    const id = d.id;
     if (!working.has(id)) return; // only show people working this day
-    const shift = (d.shift || '').trim().toUpperCase();
+    const trainer = d.followTrainerSchedule && d.traineeOf ? lookup.byId.get(d.traineeOf) : undefined;
+    const shift = (trainer?.shift || d.shift || '').trim().toUpperCase();
     if (shift !== 'A' && shift !== 'B' && shift !== 'C' && shift !== 'E' && shift !== 'F') return;
-    const s = typeof d.seniority === 'number' && !Number.isNaN(d.seniority) ? d.seniority : Number.POSITIVE_INFINITY;
+    const s =
+      typeof d.seniority === 'number' && !Number.isNaN(d.seniority) ? d.seniority : Number.POSITIVE_INFINITY;
     groups[shift].push({ id, name: d.name || id, seniority: s });
   });
 
@@ -76,24 +64,40 @@ function buildRosters(day: Day, schedule: Schedule, dispatchers: ExtendedDispatc
   return { headers: rosterHeaders(), rows };
 }
 
-const STABILIZER_TIMES = ['0730','0930','1130','1330','1530','1730','1930','2130','2330','0130'];
-const RELIEF_TIMES = ['1530','1730','1930','2130','2330','0130'];
+const STABILIZER_TIMES = ['0730', '0930', '1130', '1330', '1530', '1730', '1930', '2130', '2330', '0130'];
+const RELIEF_TIMES = ['1530', '1730', '1930', '2130', '2330', '0130'];
 // Teletype times shown in the reference layout
-const TELETYPE_TIMES = ['0130-0330','0330-0530','0530-0730'];
+const TELETYPE_TIMES = ['0130-0330', '0330-0530', '0530-0730'];
 
-export function buildDailyDetailDoc(day: Day, schedule: Schedule, dispatchers: ExtendedDispatcher[]): DailyDetailDoc {
+export function buildDailyDetailDoc(
+  day: Day,
+  schedule: Schedule,
+  dispatchers: ExtendedDispatcher[],
+): DailyDetailDoc {
   const grid = buildDailyDetailGrid(day, schedule);
   const rosters = buildRosters(day, schedule, dispatchers);
-  const stabilizer = { headers: ['STABILIZER', '', ''] as [string, string, string], rows: STABILIZER_TIMES.map((t) => [t, '', '']) };
-  const relief = { headers: ['RELIEF', '' ] as [string, string], rows: RELIEF_TIMES.map((t) => [t, '' ]) };
-  const teletype = { headers: ['TELETYPE', '' ] as [string, string], rows: TELETYPE_TIMES.map((t) => [t, '' ]) };
+  const stabilizer = {
+    headers: ['STABILIZER', '', ''] as [string, string, string],
+    rows: STABILIZER_TIMES.map((t) => [t, '', '']),
+  };
+  const relief = { headers: ['RELIEF', ''] as [string, string], rows: RELIEF_TIMES.map((t) => [t, '']) };
+  const teletype = {
+    headers: ['TELETYPE', ''] as [string, string],
+    rows: TELETYPE_TIMES.map((t) => [t, '']),
+  };
   return { grid, rosters, stabilizer, relief, teletype };
 }
 
 export function isDailyDetailDoc(value: unknown): value is DailyDetailDoc {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<DailyDetailDoc>;
-  return !!candidate.grid && !!candidate.rosters && !!candidate.stabilizer && !!candidate.relief && !!candidate.teletype;
+  return (
+    !!candidate.grid &&
+    !!candidate.rosters &&
+    !!candidate.stabilizer &&
+    !!candidate.relief &&
+    !!candidate.teletype
+  );
 }
 
 export function isDailyDetailGrid(value: unknown): value is DailyDetailGrid {

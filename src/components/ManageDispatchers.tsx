@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { ExtendedDispatcher } from '../appTypes';
 import {
   DispatcherAddForm,
@@ -9,6 +9,7 @@ import {
   PreferencesImportPanel,
 } from './dispatchers';
 import { days as weekDays } from '../constants';
+import { validPreferredTimes } from '../solver/utils/shiftUtils';
 import { downloadPreferencesCsv } from '../utils/preferencesCsv';
 import '../styles/manage-dispatchers.css';
 
@@ -27,46 +28,82 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
   const [newBadge, setNewBadge] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Normalize legacy data: remove any 'RELIEF' entries from preferredChannels
+  const [shift, setShift] = useState('');
+  const [workDay, setWorkDay] = useState('');
+  const [filter, setFilter] = useState('');
+  const [sort, setSort] = useState({ index: -1, descending: false });
+  const actions = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    let changed = false;
-    const updated = dispatchers.map((d) => {
-      const pc = d.preferredChannels || [];
-      if (pc.includes('RELIEF')) {
-        changed = true;
-        return { ...d, preferredChannels: pc.filter((ch) => ch !== 'RELIEF') };
-      }
-      return d;
-    });
-    if (changed) onChange(updated);
-  }, [dispatchers, onChange]);
-
-  // Filter dispatchers based on search term
-  const filteredDispatchers = useMemo(() => {
-    const query = searchTerm.trim().toLowerCase();
-    if (!query) return dispatchers;
-    return dispatchers.filter((dispatcher) => {
-      const matchesId = dispatcher.id.toLowerCase().includes(query);
-      const matchesName = dispatcher.name.toLowerCase().includes(query);
-      const matchesBadge = dispatcher.badgeNumber !== undefined && dispatcher.badgeNumber.toString().includes(query);
-      return matchesId || matchesName || matchesBadge;
-    });
-  }, [dispatchers, searchTerm]);
-
-  // Precompute trainer map for role labels
-  const trainerIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const d of dispatchers) {
-      if (d.isTrainee && d.traineeOf) set.add(d.traineeOf);
+    function close(e: Event) {
+      if (actions.current && !actions.current.contains(e.target as Node)) actions.current.open = false;
     }
-    return set;
-  }, [dispatchers]);
-
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('focusin', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('focusin', close);
+    };
+  }, []);
+  const filteredDispatchers = useMemo(() => {
+    const trainers = new Set(dispatchers.map((d) => d.traineeOf).filter(Boolean));
+    const byId = new Map(dispatchers.map((d) => [d.id, d]));
+    const query = searchTerm.trim().toLowerCase();
+    const items = dispatchers
+      .map((person, originalIndex) => {
+        const trainer =
+          person.followTrainerSchedule && person.traineeOf ? byId.get(person.traineeOf) : undefined;
+        const d = trainer ? { ...person, shift: trainer.shift, workDays: trainer.workDays } : person;
+        const roles = [];
+        if (validPreferredTimes(d).length < (d.preferredTimeBlocks?.length ?? 0)) roles.push('Invalid times');
+        if (d.isTrainee) roles.push('Trainee');
+        if (trainers.has(d.id)) roles.push('Trainer');
+        if (d.excludeFromAutoSchedule) roles.push('Excluded');
+        const roleLabel = roles.join(' · ');
+        return {
+          d,
+          originalIndex,
+          roles,
+          roleLabel,
+          fields: [
+            d.id,
+            d.name,
+            d.shift ?? '',
+            d.workDays?.join(' ') || 'All days',
+            String(d.badgeNumber ?? ''),
+            roleLabel,
+          ],
+        };
+      })
+      .filter(({ d, roles }) => {
+        if (shift && shift !== d.shift) return false;
+        if (workDay && d.workDays?.length && !d.workDays.includes(workDay)) return false;
+        if (
+          filter === 'Missing preferences'
+            ? d.preferredChannels?.length && d.preferredTimeBlocks?.length
+            : filter && !roles.includes(filter)
+        )
+          return false;
+        return !query || `${d.id} ${d.name} ${d.badgeNumber ?? ''}`.toLowerCase().includes(query);
+      });
+    if (sort.index >= 0)
+      items.sort(
+        (a, b) =>
+          a.fields[sort.index].localeCompare(b.fields[sort.index], undefined, { numeric: true }) *
+          (sort.descending ? -1 : 1),
+      );
+    return items;
+  }, [dispatchers, searchTerm, shift, workDay, filter, sort]);
+  function clearFilters() {
+    setShift('');
+    setWorkDay('');
+    setFilter('');
+    setSearchTerm('');
+  }
   const trimmedNewId = newShortName.trim().toUpperCase();
   const duplicateId = trimmedNewId.length > 0 && dispatchers.some((d) => d.id === trimmedNewId);
 
   const addDispatcher = () => {
-    if (!trimmedNewId || !newName.trim() || duplicateId) return;
+    if (!trimmedNewId || trimmedNewId.includes('/') || !newName.trim() || duplicateId) return;
     onChange([
       ...dispatchers,
       {
@@ -84,7 +121,11 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
         excludeFromAutoSchedule: false,
       },
     ]);
+    clearFilters();
     setExpandedId(trimmedNewId);
+    requestAnimationFrame(() =>
+      document.querySelector('.roster-row[aria-expanded=true]')?.scrollIntoView({ block: 'start' }),
+    );
     setNewShortName('');
     setNewName('');
     setNewBadge('');
@@ -98,19 +139,42 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
     setAddOpen(false);
   };
 
-  const update = <K extends keyof ExtendedDispatcher>(index: number, field: K, value: ExtendedDispatcher[K]) => {
+  const update = <K extends keyof ExtendedDispatcher>(
+    index: number,
+    field: K,
+    value: ExtendedDispatcher[K],
+  ) => {
     const copy = [...dispatchers];
-    const prevId = copy[index]?.id;
-    copy[index] = { ...copy[index], [field]: value };
-    onChange(copy);
-    if (field === 'id' && prevId === expandedId) {
+    const previous = copy[index];
+    copy[index] = { ...previous, [field]: value };
+    if (field === 'isTrainee' && !value) {
+      copy[index].traineeOf = undefined;
+      copy[index].followTrainerSchedule = false;
+    }
+    if (field === 'traineeOf' && !value) copy[index].followTrainerSchedule = false;
+    if (field === 'id') {
+      if (!copy.some((d) => d.id === previous.id)) {
+        for (const [i, d] of copy.entries()) {
+          if (d.traineeOf === previous.id) copy[i] = { ...d, traineeOf: String(value) };
+        }
+      }
       setExpandedId(String(value));
     }
+    onChange(copy);
   };
 
   const remove = (index: number) => {
     const removedId = dispatchers[index]?.id;
-    const copy = [...dispatchers];
+    if (
+      !window.confirm(
+        `Delete ${removedId} — ${dispatchers[index].name}? Saved schedules retain this ID. Any linked trainees will need a new trainer.`,
+      )
+    )
+      return;
+    const unique = !dispatchers.some((d, i) => i !== index && d.id === removedId);
+    const copy = dispatchers.map((d) =>
+      unique && d.traineeOf === removedId ? { ...d, traineeOf: undefined, followTrainerSchedule: false } : d,
+    );
     copy.splice(index, 1);
     onChange(copy);
     if (removedId === expandedId) {
@@ -137,9 +201,7 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
 
   const toggleWorkDay = (index: number, day: string) => {
     const current = dispatchers[index].workDays || [];
-    const updated = current.includes(day)
-      ? current.filter((d) => d !== day)
-      : [...current, day];
+    const updated = current.includes(day) ? current.filter((d) => d !== day) : [...current, day];
     update(index, 'workDays', updated);
   };
 
@@ -166,7 +228,11 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
 
   const removeChannel = (index: number, channel: string) => {
     const current = dispatchers[index].preferredChannels || [];
-    update(index, 'preferredChannels', current.filter((c) => c !== channel));
+    update(
+      index,
+      'preferredChannels',
+      current.filter((c) => c !== channel),
+    );
   };
 
   const toggleTimeBlock = (index: number, timeBlock: string) => {
@@ -178,7 +244,7 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
   };
 
   const countText =
-    searchTerm.trim().length > 0
+    filteredDispatchers.length !== dispatchers.length
       ? `${filteredDispatchers.length} of ${dispatchers.length}`
       : `${dispatchers.length}`;
 
@@ -206,6 +272,46 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
               </button>
             )}
           </div>
+          <select
+            className="roster-filter"
+            value={shift}
+            aria-label="Filter by shift"
+            onChange={(e) => setShift(e.target.value)}
+          >
+            <option value="">All shifts</option>
+            {['A', 'B', 'C', 'D', 'E', 'F'].map((v) => (
+              <option key={v} value={v}>
+                Shift {v}
+              </option>
+            ))}
+          </select>
+          <select
+            className="roster-filter"
+            value={workDay}
+            aria-label="Filter by work day"
+            onChange={(e) => setWorkDay(e.target.value)}
+          >
+            <option value="">All days</option>
+            {weekDays.map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+          <select
+            className="roster-filter"
+            value={filter}
+            aria-label="Filter by role or preferences"
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">All dispatchers</option>
+            {['Trainer', 'Trainee', 'Excluded', 'Missing preferences', 'Invalid times'].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+          {(shift || workDay || filter) && (
+            <button className="btn-ghost" onClick={clearFilters}>
+              Reset filters
+            </button>
+          )}
           <span className="roster-count">{countText}</span>
           {importNotice && (
             <span className="roster-import-notice" role="status">
@@ -215,37 +321,52 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
         </div>
 
         <div className="roster-toolbar-actions">
-          <button
-            className="btn-ghost"
-            type="button"
-            onClick={() => downloadPreferencesCsv(dispatchers)}
-          >
-            Export CSV
-          </button>
-          <button
-            className="btn-ghost"
-            type="button"
-            aria-expanded={importOpen}
-            onClick={() => {
-              setImportNotice(null);
-              setAddOpen(false);
-              setImportOpen((prev) => !prev);
+          <details
+            className="roster-actions"
+            ref={actions}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.currentTarget.open = false;
+                e.currentTarget.querySelector('summary')?.focus();
+              }
             }}
           >
-            Import preferences
-          </button>
-          <button
-            className="btn-ghost"
-            type="button"
-            onClick={() => {
-              const confirmed = window.confirm(
-                'Rotate all selected work days forward by one (Mon→Tue, …, Sun→Mon)?'
-              );
-              if (confirmed) rotateAllWorkDaysForward();
-            }}
-          >
-            Rotate all work days
-          </button>
+            <summary>Roster actions</summary>
+            <div
+              className="more-menu-popover"
+              onClick={() => {
+                if (actions.current) actions.current.open = false;
+              }}
+            >
+              <button className="btn-ghost" type="button" onClick={() => downloadPreferencesCsv(dispatchers)}>
+                Export preferences CSV
+              </button>
+              <button
+                className="btn-ghost"
+                type="button"
+                aria-expanded={importOpen}
+                onClick={() => {
+                  setImportNotice(null);
+                  setAddOpen(false);
+                  setImportOpen((prev) => !prev);
+                }}
+              >
+                Import preferences
+              </button>
+              <button
+                className="btn-ghost"
+                type="button"
+                onClick={() => {
+                  const confirmed = window.confirm(
+                    'Move everyone’s work days forward one day?',
+                  );
+                  if (confirmed) rotateAllWorkDaysForward();
+                }}
+              >
+                Rotate all work days
+              </button>
+            </div>
+          </details>
           <button
             className="btn-primary"
             type="button"
@@ -268,7 +389,7 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
           onApply={(updated, count) => {
             onChange(updated);
             setImportOpen(false);
-            setImportNotice(`Updated preferences for ${count} dispatcher${count === 1 ? '' : 's'}`);
+            setImportNotice(`Updated ${count} dispatcher${count === 1 ? '' : 's'}`);
           }}
         />
       )}
@@ -287,26 +408,23 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
         />
       )}
 
-      <div className="roster-table-header" aria-hidden="true">
-        <span>ID</span>
-        <span>Name</span>
-        <span>Shift</span>
-        <span>Work days</span>
-        <span className="align-right">Badge</span>
-        <span>Role</span>
-        <span />
+      <div className="roster-table-header">
+        {['ID', 'Name', 'Shift', 'Work days', 'Badge', 'Role'].map((label, index) => (
+          <button
+            type="button"
+            key={label}
+            className={index === 4 ? 'align-right' : ''}
+            onClick={() => setSort({ index, descending: sort.index === index && !sort.descending })}
+            aria-label={`Sort by ${label}${sort.index === index ? (sort.descending ? ', currently descending' : ', currently ascending') : ''}`}
+          >
+            {label} {sort.index === index ? (sort.descending ? '↓' : '↑') : ''}
+          </button>
+        ))}
       </div>
 
       <div className="roster-list">
-        {filteredDispatchers.map((d) => {
-          const originalIndex = dispatchers.indexOf(d);
+        {filteredDispatchers.map(({ d, roleLabel, originalIndex }) => {
           const isExpanded = d.id === expandedId;
-          const roles: string[] = [];
-          if (d.isTrainee) roles.push('Trainee');
-          if (trainerIds.has(d.id)) roles.push('Trainer');
-          if (d.excludeFromAutoSchedule) roles.push('Excluded');
-          const roleLabel = roles.join(' · ');
-
           return (
             <DispatcherListItem
               key={`dispatcher-${d.id}-${originalIndex}`}
@@ -318,6 +436,7 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
               <div className="inline-editor">
                 <div className="inline-editor-grid">
                   <DispatcherProfileSection
+                    dispatchers={dispatchers}
                     dispatcher={d}
                     onUpdate={(field, value) => update(originalIndex, field, value)}
                   />
@@ -345,11 +464,7 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
                   >
                     Delete dispatcher
                   </button>
-                  <button
-                    className="btn-ghost"
-                    type="button"
-                    onClick={() => setExpandedId(null)}
-                  >
+                  <button className="btn-ghost" type="button" onClick={() => setExpandedId(null)}>
                     Close
                   </button>
                 </div>
@@ -359,10 +474,17 @@ const ManageDispatchers: React.FC<Props> = ({ dispatchers, onChange }) => {
         })}
 
         {dispatchers.length === 0 && (
-          <div className="roster-empty">No dispatchers yet. Use Add dispatcher to start building the roster.</div>
+          <div className="roster-empty">
+            No dispatchers yet.
+          </div>
         )}
         {dispatchers.length > 0 && filteredDispatchers.length === 0 && (
-          <div className="roster-empty">No dispatchers match “{searchTerm}”.</div>
+          <div className="roster-empty">
+            No matches.{' '}
+            <button type="button" className="btn-ghost" onClick={clearFilters}>
+              Clear search and filters
+            </button>
+          </div>
         )}
       </div>
     </div>

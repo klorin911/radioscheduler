@@ -12,19 +12,17 @@ import type { Day, Schedule } from '../src/constants'
 import type { DailyDetailDoc } from '../src/appStorage'
 import type { UpdaterInstallResult, UpdaterState } from '../src/updaterTypes'
 
-// --------- Expose some API to the Renderer process ---------
-contextBridge.exposeInMainWorld('ipcRenderer', {
-  on(channel: string, listener: IpcListener) {
-    return ipcRenderer.on(channel, listener)
-  },
-  off(channel: string, listener: IpcListener) {
-    return ipcRenderer.off(channel, listener)
-  },
-  send(channel: string, ...args: unknown[]) {
-    return ipcRenderer.send(channel, ...args)
-  },
-  invoke(channel: string, ...args: unknown[]) {
-    return ipcRenderer.invoke(channel, ...args)
+// Expose only these two menu actions, never the Electron event or arbitrary IPC.
+contextBridge.exposeInMainWorld('menuAPI', {
+  subscribe(onExport: () => void, onUndo: () => void) {
+    const exportWorkbook = () => onExport()
+    const undo = () => onUndo()
+    ipcRenderer.on('menu:export-workbook', exportWorkbook)
+    ipcRenderer.on('menu:undo', undo)
+    return () => {
+      ipcRenderer.off('menu:export-workbook', exportWorkbook)
+      ipcRenderer.off('menu:undo', undo)
+    }
   },
 })
 

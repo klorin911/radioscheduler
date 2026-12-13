@@ -1,194 +1,69 @@
-import React, { useMemo, useCallback, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import '../styles/schedule-table.css';
 import { columns, timeSlots, Column, TimeSlot, Day, Schedule, isCellDisabled } from '../constants';
 import { ExtendedDispatcher } from '../appTypes';
 import DispatcherDropdown from './DispatcherDropdown';
-import '../styles/dispatcher-dropdown.css';
 import { isSlotInShift, isEligibleOnDayForSlot } from '../solver/utils/shiftUtils';
-import { buildDispatcherLookup, resolveParticipants, type DispatcherLookup } from '../utils/dispatcherLookup';
+import type { DispatcherLookup } from '../utils/dispatcherLookup';
+import type { Review, Issue } from '../utils/coverage';
+
+import { cellKey } from '../utils/weeks';
 
 interface Props {
+  automatic?: Record<string, string>;
   day: Day;
+  date: string;
   schedule: Schedule;
   dispatchers: ExtendedDispatcher[];
-  lookup?: DispatcherLookup;
-  onChange: (day: Day, time: TimeSlot, column: Column, value: string) => void;
-  slotCounts: Record<string, number>;
-}
-
-interface CellAssessment {
-  status: 'error' | 'warning' | undefined;
-  reason: string | undefined;
-}
-
-interface CellProps {
-  day: Day;
-  timeSlot: TimeSlot;
-  column: Column;
-  value: string;
-  status: 'error' | 'warning' | undefined;
-  statusReason: string | undefined;
-  disabled: boolean;
-  dispatchers: ExtendedDispatcher[];
   lookup: DispatcherLookup;
-  onScheduleChange: (day: Day, timeSlot: TimeSlot, column: Column, value: string) => void;
+  onChange: (day: Day, time: TimeSlot, column: Column, value: string) => void;
+  review: Review;
 }
+const issueLabels: Record<Issue, [string, string?]> = {
+  open: ['open radio'],
+  utility: ['open UT'],
+  conflict: ['conflict', 'conflicts'],
+  preference: ['preference miss', 'preference misses'],
+  adjustment: ['time adjustment', 'time adjustments'],
+};
 
-const ScheduleCell: React.FC<CellProps> = React.memo(({
+export default function ScheduleTable({
   day,
-  timeSlot,
-  column,
-  value,
-  status,
-  statusReason,
-  disabled,
+  date,
+  schedule,
   dispatchers,
   lookup,
-  onScheduleChange,
-}) => {
-  const handleCellChange = useCallback(
-    (nextVal: string) => onScheduleChange(day, timeSlot, column, nextVal),
-    [onScheduleChange, day, timeSlot, column]
-  );
-
-  const dropdownClassName = `${status === 'error' ? 'error' : status === 'warning' ? 'warning' : ''} ${disabled ? 'disabled' : ''}`.trim();
-  const cellClassName = `schedule-cell${disabled ? ' disabled-cell' : ''}`;
-
-  return (
-    <td className={cellClassName}>
-      <DispatcherDropdown
-        value={value}
-        dispatchers={dispatchers}
-        lookup={lookup}
-        onChange={handleCellChange}
-        day={day}
-        timeSlot={timeSlot}
-        column={column}
-        className={dropdownClassName}
-        disabled={disabled}
-        status={status}
-        statusReason={statusReason}
-      />
-    </td>
-  );
-});
-
-ScheduleCell.displayName = 'ScheduleCell';
-
-const ScheduleTable: React.FC<Props> = ({ day, schedule, dispatchers, lookup: externalLookup, onChange, slotCounts }) => {
+  onChange,
+  review,
+  automatic,
+}: Props) {
   const [expandedCountGroup, setExpandedCountGroup] = useState<string | null>(null);
-
-  const fallbackLookup = useMemo(
-    () => (externalLookup ? null : buildDispatcherLookup(dispatchers)),
-    [externalLookup, dispatchers]
-  );
-  const lookup = externalLookup ?? fallbackLookup!;
-  const daySchedule = schedule[day];
-
-  // Build duplicate map per timeslot for current day (any person assigned more than once)
-  const duplicateIdsByTimeSlot = useMemo(() => {
-    const map = {} as Record<TimeSlot, Set<string>>;
-    for (const slot of timeSlots) {
-      const counts = new Map<string, number>();
-      for (const col of columns) {
-        const val = daySchedule[slot][col] || '';
-        if (!val) continue;
-        const participants = resolveParticipants(val, lookup);
-        for (const p of participants) {
-          counts.set(p.id, (counts.get(p.id) || 0) + 1);
-        }
-      }
-      const dups = new Set<string>();
-      counts.forEach((count, id) => {
-        if (count > 1) dups.add(id);
-      });
-      map[slot] = dups;
-    }
-    return map;
-  }, [daySchedule, lookup]);
-
-  // Compute cell status and human-readable reason
-  const getCellAssessment = (timeSlot: TimeSlot, column: Column, value: string): CellAssessment => {
-    if (!value) return { status: undefined, reason: undefined };
-    const participants = resolveParticipants(value, lookup);
-    if (participants.length === 0) return { status: undefined, reason: undefined };
-
-    const trainer = participants[0];
-    const trainee = participants.length > 1 ? participants[1] : undefined;
-
-    const dupSet = duplicateIdsByTimeSlot[timeSlot];
-    const hasDuplicate = dupSet ? participants.some((p) => dupSet.has(p.id)) : false;
-
-    let violatesDay = false;
-    let violatesShift = false;
-    for (const person of participants) {
-      const trainerForTrainee = person.followTrainerSchedule && trainee && person === trainee ? trainer : undefined;
-      const dayOk = isEligibleOnDayForSlot(person, day, timeSlot, trainerForTrainee);
-      const shiftOk = trainerForTrainee && trainerForTrainee.shift
-        ? isSlotInShift({ ...person, shift: trainerForTrainee.shift }, timeSlot)
-        : isSlotInShift(person, timeSlot);
-      if (!dayOk) violatesDay = true;
-      if (!shiftOk) violatesShift = true;
-    }
-
-    if (hasDuplicate || violatesDay || violatesShift) {
-      const reasons: string[] = [];
-      if (hasDuplicate) reasons.push('Already assigned at this time');
-      if (violatesDay) reasons.push(`Not scheduled on ${day}`);
-      if (violatesShift) reasons.push('Outside shift hours');
-      return { status: 'error', reason: reasons.join(' · ') };
-    }
-
-    if (column !== 'UT' && column !== 'RELIEF') {
-      const hasChannelPrefs = Array.isArray(trainer.preferredChannels) && trainer.preferredChannels.length > 0;
-      const hasTimePrefs = Array.isArray(trainer.preferredTimeBlocks) && trainer.preferredTimeBlocks.length > 0;
-      const channelOk = !hasChannelPrefs || trainer.preferredChannels!.includes(column);
-      const timeOk = !hasTimePrefs || trainer.preferredTimeBlocks!.includes(timeSlot);
-      if ((hasChannelPrefs || hasTimePrefs) && !(channelOk && timeOk)) {
-        if (!channelOk && !timeOk) {
-          return { status: 'warning', reason: 'Outside preferred channel and time' };
-        }
-        if (!channelOk) {
-          return { status: 'warning', reason: 'Outside preferred channel' };
-        }
-        return { status: 'warning', reason: 'Outside preferred time' };
-      }
-    }
-
-    return { status: undefined, reason: undefined };
-  };
-
-  const onScheduleChange = useCallback((d: Day, timeSlot: TimeSlot, column: Column, value: string) => {
-    if (isCellDisabled(d, timeSlot, column)) return;
-
-    const participants = resolveParticipants(value, lookup);
-    if (participants.length > 0) {
-      const trainer = participants[0];
-      const trainee = participants.length > 1 ? participants[1] : undefined;
-      const violatesDayEligibility = participants.some((person) => {
-        const trainerForTrainee = person.followTrainerSchedule && trainee && person === trainee ? trainer : undefined;
-        return !isEligibleOnDayForSlot(person, d, timeSlot, trainerForTrainee);
-      });
-      if (violatesDayEligibility) return;
-    }
-
-    onChange(d, timeSlot, column, value);
-  }, [lookup, onChange]);
-
+  const slotCounts = review.counts;
+  const cursor = useRef<Partial<Record<Issue, string>>>({});
+  const table = useRef<HTMLTableElement>(null);
+  function jump(issue: Issue) {
+    const items = review.issues[issue];
+    const previous = items.findIndex((p) => `${p.time}:${p.column}` === cursor.current[issue]);
+    const { time, column } = items[(previous + 1) % items.length];
+    cursor.current[issue] = `${time}:${column}`;
+    const button = table.current?.querySelector<HTMLButtonElement>(`[data-cell="${time}:${column}"] button`);
+    button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    button?.focus({ preventScroll: true });
+  }
   const countGroups = useMemo(() => {
-    const getEffectiveWorkDays = (person: ExtendedDispatcher): string[] | undefined => {
-      if (person.followTrainerSchedule && person.isTrainee && person.traineeOf) {
-        return lookup.byId.get(person.traineeOf)?.workDays ?? person.workDays;
-      }
-      return person.workDays;
-    };
-
     const visible = dispatchers
       .filter((person) => {
         if (person.excludeFromAutoSchedule) return false;
-        const effectiveWorkDays = getEffectiveWorkDays(person);
-        if (!effectiveWorkDays || effectiveWorkDays.length === 0) return true;
-        return effectiveWorkDays.includes(day);
+        const trainer =
+          person.followTrainerSchedule && person.traineeOf ? lookup.byId.get(person.traineeOf) : undefined;
+        return (
+          !!slotCounts[person.id] ||
+          timeSlots.some(
+            (time) =>
+              isSlotInShift(trainer ?? person, time) &&
+              isEligibleOnDayForSlot(person, day, time, trainer, lookup.edges),
+          )
+        );
       })
       .map((d) => ({ ...d, count: slotCounts[d.id] ?? 0 }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -218,39 +93,98 @@ const ScheduleTable: React.FC<Props> = ({ day, schedule, dispatchers, lookup: ex
 
   return (
     <div className="schedule-table-wrapper">
-      <h1 className="schedule-print-title">{day} Radio Schedule</h1>
+      <h1 className="schedule-print-title">
+        {day}, {date} · Radio schedule
+      </h1>
+      <section className="coverage" aria-label={`${day} coverage`}>
+        {review.assigned === 0 && !review.issues.conflict.length ? (
+          <span className="start-hint">
+            {dispatchers.length
+              ? 'Auto-schedule or select a cell.'
+              : 'Add dispatchers to start.'}
+          </span>
+        ) : (
+          <>
+            {(Object.keys(issueLabels) as Issue[]).map((issue) => {
+              const n = review.issues[issue].length;
+              if (issue === 'adjustment' && !n) return null;
+              const [singular, plural = singular] = issueLabels[issue];
+              const label = n === 1 ? singular : plural;
+              return (
+                <button
+                  key={issue}
+                  className={issue}
+                  disabled={!n}
+                  onClick={() => jump(issue)}
+                  title={n ? `Find next: ${label}` : undefined}
+                >
+                  {n > 0 && issue !== 'adjustment' && (
+                    <span aria-hidden>{issue === 'preference' ? '△' : issue === 'conflict' ? '!' : '+'}</span>
+                  )}{' '}
+                  {n} {label}
+                </button>
+              );
+            })}
+          </>
+        )}
+        <span className="operational-day">{day} 0330 → next day 0330</span>
+      </section>
       <div className="schedule-sheet-scroll">
-        <table className="schedule-table">
+        <table
+          ref={table}
+          className={`schedule-table ${review.assigned ? '' : 'blank'}`}
+          aria-label={`${day} radio assignments`}
+        >
           <thead>
             <tr>
               <th className="time-col">Time</th>
               {columns.map((col) => (
-                <th key={col}>{col}</th>
+                <th key={col} scope="col" title={col === 'RELIEF' ? 'Manual only' : undefined}>
+                  {col}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {timeSlots.map((timeSlot) => (
-              <tr key={timeSlot}>
-                <td className="time-cell">{timeSlot}</td>
+            {timeSlots.map((time) => (
+              <tr key={time}>
+                <td className="time-cell">{time}</td>
                 {columns.map((column) => {
-                  const value = daySchedule[timeSlot][column] || '';
-                  const { status, reason } = getCellAssessment(timeSlot, column, value);
-                  const disabled = isCellDisabled(day, timeSlot, column);
+                  const row = schedule[day][time];
+                  const value = row[column];
+                  const id = `${time}:${column}`;
+                  if (isCellDisabled(day, time, column))
+                    return (
+                      <td
+                        key={column}
+                        data-cell={id}
+                        className="schedule-cell disabled-cell"
+                        title="MT not staffed"
+                      >
+                        {value && (
+                          <button
+                            className="dropdown-button conflict"
+                            onClick={() => onChange(day, time, column, '')}
+                            title="Clear assignment from closed slot"
+                          >
+                            Clear {value}
+                          </button>
+                        )}
+                      </td>
+                    );
                   return (
-                    <ScheduleCell
-                      key={column}
-                      day={day}
-                      timeSlot={timeSlot}
-                      column={column}
-                      value={value}
-                      status={status}
-                      statusReason={reason}
-                      disabled={disabled}
-                      dispatchers={dispatchers}
-                      lookup={lookup}
-                      onScheduleChange={onScheduleChange}
-                    />
+                    <td key={column} data-cell={id} className="schedule-cell">
+                      <DispatcherDropdown
+                        lookup={lookup}
+                        value={value}
+                        label={`${time} ${column}`}
+                        slot={{ time, column, day, row, schedule }}
+                        automatic={!!value && automatic?.[cellKey(day, time, column)] === value}
+                        counts={slotCounts}
+                        {...review.cells.get(id)}
+                        onChange={(v) => onChange(day, time, column, v)}
+                      />
+                    </td>
                   );
                 })}
               </tr>
@@ -258,7 +192,6 @@ const ScheduleTable: React.FC<Props> = ({ day, schedule, dispatchers, lookup: ex
           </tbody>
         </table>
       </div>
-
       <section className="daily-counts-summary" aria-label="Daily slot counts">
         <div className="counts-bar">
           <span className="counts-bar-label">Daily counts</span>
@@ -272,9 +205,7 @@ const ScheduleTable: React.FC<Props> = ({ day, schedule, dispatchers, lookup: ex
                     type="button"
                     className={`counts-summary-btn${isExpanded ? ' active' : ''}`}
                     aria-expanded={isExpanded}
-                    onClick={() =>
-                      setExpandedCountGroup((prev) => (prev === g.key ? null : g.key))
-                    }
+                    onClick={() => setExpandedCountGroup((prev) => (prev === g.key ? null : g.key))}
                   >
                     {g.label} ({g.items.length})
                   </button>
@@ -282,7 +213,7 @@ const ScheduleTable: React.FC<Props> = ({ day, schedule, dispatchers, lookup: ex
               })}
             </div>
           ) : (
-            <span className="counts-empty">No dispatchers scheduled for {day}.</span>
+            <span className="counts-empty">No dispatchers.</span>
           )}
         </div>
 
@@ -301,14 +232,16 @@ const ScheduleTable: React.FC<Props> = ({ day, schedule, dispatchers, lookup: ex
         <div className="counts-print-list">
           {countGroups.map((g) => (
             <div key={g.key} className="counts-print-group">
-              <strong>{g.label} ({g.items.length}):</strong>{' '}
-              {g.items.map((d) => `${d.name || d.id}${g.key === 'three-plus' ? ` (${d.count})` : ''}`).join(', ')}
+              <strong>
+                {g.label} ({g.items.length}):
+              </strong>{' '}
+              {g.items
+                .map((d) => `${d.name || d.id}${g.key === 'three-plus' ? ` (${d.count})` : ''}`)
+                .join(', ')}
             </div>
           ))}
         </div>
       </section>
     </div>
   );
-};
-
-export default ScheduleTable;
+}

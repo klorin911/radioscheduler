@@ -1,5 +1,6 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { ExtendedDispatcher } from '../appTypes';
+import { validPreferredTimes } from '../solver/utils/shiftUtils';
 import { selectableChannels, timeSlots } from '../constants';
 
 export type ImportFormat = 'compact' | 'matrix' | 'mixed';
@@ -649,7 +650,6 @@ export function buildImportPreview(
       warnings.push('Duplicate row for this dispatcher (later row overrides earlier)');
     }
     seenDispatcherIndices.add(dispatcherIndex);
-    warningCount += warnings.length;
 
     const dispatcher = dispatchers[dispatcherIndex];
     const currentChannels = (dispatcher.preferredChannels ?? []).filter((c) => c !== 'RELIEF');
@@ -665,12 +665,22 @@ export function buildImportPreview(
           ? []
           : currentChannels;
 
-    const nextTimeBlocks =
+    const requestedTimes =
       row.patch.preferredTimeBlocks !== undefined
         ? row.patch.preferredTimeBlocks
         : clearOnBlank && row.presentColumns.timeBlocks
           ? []
           : currentTimeBlocks;
+
+    let nextTimeBlocks = requestedTimes;
+    if (row.patch.preferredTimeBlocks !== undefined) {
+      const valid = validPreferredTimes({ ...dispatcher, preferredTimeBlocks: requestedTimes });
+      if (valid.length !== requestedTimes.length) {
+        warnings.push('Ignored times outside shift; existing times kept if none are valid');
+        nextTimeBlocks = valid.length ? valid : currentTimeBlocks;
+      }
+    }
+    warningCount += warnings.length;
 
     const nextMinRadio =
       row.patch.minimumRadioOnly !== undefined

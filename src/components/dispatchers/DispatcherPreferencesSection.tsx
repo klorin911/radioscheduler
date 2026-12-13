@@ -1,4 +1,5 @@
 import React from 'react';
+import { isSlotInShift, validPreferredTimes } from '../../solver/utils/shiftUtils';
 import { ExtendedDispatcher } from '../../appTypes';
 import { selectableChannels, timeSlots } from '../../constants';
 
@@ -25,12 +26,15 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
   const availableChannels = selectableChannels.filter((c) => !preferredChannels.includes(c));
   const preferredTimeBlocks = dispatcher.preferredTimeBlocks ?? [];
 
+  const valid = validPreferredTimes(dispatcher);
+  const invalid = preferredTimeBlocks.filter((t) => !valid.some((v) => v === t));
   return (
     <div className="editor-section">
       <div className="editor-section-title">Preferences</div>
 
       <div className="pref-subsection">
         <div className="pref-subsection-label">Channel priority</div>
+        {preferredChannels.length > 0 && <p className="editor-hint">Channels take priority over times.</p>}
 
         {preferredChannels.length > 0 && (
           <div className="channel-rank-list">
@@ -91,6 +95,19 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
 
       <div className="pref-subsection">
         <div className="pref-subsection-label">Preferred time blocks</div>
+        {!preferredTimeBlocks.length && <p className="editor-hint">Any time on shift</p>}
+        {invalid.length > 0 && (
+          <p className="editor-hint" role="alert">
+            Outside shift, ignored: {invalid.join(', ')}.{' '}
+            <button
+              className="btn-ghost"
+              type="button"
+              onClick={() => onUpdate('preferredTimeBlocks', valid)}
+            >
+              Remove
+            </button>
+          </p>
+        )}
         <div className="time-block-grid" role="group" aria-label="Preferred time blocks">
           {timeSlots.map((block) => {
             const isSelected = preferredTimeBlocks.includes(block);
@@ -99,6 +116,8 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
                 key={block}
                 type="button"
                 className={`time-block-btn${isSelected ? ' selected' : ''}`}
+                disabled={!isSelected && !isSlotInShift(dispatcher, block)}
+                title={isSlotInShift(dispatcher, block) ? 'Within shift' : 'Outside shift'}
                 aria-pressed={isSelected}
                 onClick={() => onToggleTimeBlock(block)}
               >
@@ -113,19 +132,20 @@ const DispatcherPreferencesSection: React.FC<Props> = ({
         <label className="checkbox-row">
           <input
             type="checkbox"
-            checked={dispatcher.minimumRadioOnly ?? false}
-            onChange={(e) => onUpdate('minimumRadioOnly', e.target.checked)}
+            checked={!dispatcher.minimumRadioOnly}
+            onChange={(e) => onUpdate('minimumRadioOnly', !e.target.checked)}
           />
-          <span>Minimum radio only</span>
+          <span>Volunteer for extra radio</span>
         </label>
 
+        {dispatcher.minimumRadioOnly && <p className="editor-hint">One block per shift</p>}
         <label className="checkbox-row">
           <input
             type="checkbox"
             checked={dispatcher.wantsExtraUtility ?? false}
             onChange={(e) => onUpdate('wantsExtraUtility', e.target.checked)}
           />
-          <span>Extra utility</span>
+          <span>Volunteer for extra UT</span>
         </label>
 
         <label className="checkbox-row">

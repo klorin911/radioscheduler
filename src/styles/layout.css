@@ -1,4 +1,4 @@
-/* Row 2: Shared day bar for Schedule and Daily detail */
+/* Row 2: Shared day bar for Schedule and Daily sheet */
 .day-tabs {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -52,4 +52,122 @@
   outline: 2px solid var(--primary);
   outline-offset: -2px;
   z-index: 1;
+}
+.week-select {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 5px 16px;
+  font-size: 13px;
+  min-height: 44px;
+}
+.week-select label {
+  position: relative;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 5px;
+  border-radius: 4px;
+}
+.week-select label:focus-within {
+  outline: 2px solid var(--primary);
+}
+.week-select label:hover {
+  background: var(--surface);
+}
+.week-select input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.week-select input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.week-select button[aria-label] {
+  font-size: 22px;
+  line-height: 1;
+  padding: 3px 9px;
+}
+.week-select select {
+  font: inherit;
+  background: transparent;
+  border: 0;
+  color: var(--text-weak);
+  width: 116px;
+  padding: 5px;
+  cursor: pointer;
+}
+.week-select option {
+  background: var(--surface);
+  color: var(--text);
+}
+.week-summary {
+  margin-left: auto;
+  color: var(--text-weak);
+  font-size: 12px;
+}
+.week-summary strong,
+.day-state.complete {
+  color: var(--success-text);
+}
+.day-tabs {
+  border-top: 1px solid var(--border);
+}
+.day-tabs button {
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  min-height: 38px;
+}
+.day-tabs button.active {
+  background: #3b82f619;
+}
+.day-state {
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 600;
+}
+.day-state.check {
+  color: var(--warning-text);
+}
+.day-state.needs-review {
+  color: var(--danger-text);
+}
+.notice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #3b82f616;
+  color: #c7dbff;
+  padding: 4px 16px;
+  font-size: 13px;
+}
+.notice-toast {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 10;
+  max-width: min(30rem, calc(100% - 2 * var(--space-4)));
+  overflow-wrap: anywhere;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+@media (max-width: 880px) {
+  .week-summary {
+    margin: 0;
+  }
+  .day-tabs button {
+    gap: 3px;
+    padding: 0 2px;
+  }
 }

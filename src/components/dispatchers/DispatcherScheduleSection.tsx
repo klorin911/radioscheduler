@@ -19,29 +19,13 @@ const dayAbbreviations: Record<string, string> = {
   Sunday: 'Sun',
 };
 
-const DispatcherScheduleSection: React.FC<Props> = ({ dispatcher, dispatchers, onUpdate, onToggleWorkDay }) => {
+const DispatcherScheduleSection: React.FC<Props> = ({
+  dispatcher,
+  dispatchers,
+  onUpdate,
+  onToggleWorkDay,
+}) => {
   const isFollowTrainer = dispatcher.isTrainee && dispatcher.followTrainerSchedule;
-
-  const handleTraineeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const checked = e.target.checked;
-    onUpdate('isTrainee', checked);
-    if (!checked) {
-      onUpdate('traineeOf', undefined);
-      onUpdate('followTrainerSchedule', false);
-    }
-  };
-
-  const handleFollowTrainerChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const checked = e.target.checked;
-    onUpdate('followTrainerSchedule', checked);
-    if (checked && dispatcher.traineeOf) {
-      const trainer = dispatchers.find((d) => d.id === dispatcher.traineeOf);
-      if (trainer) {
-        onUpdate('shift', trainer.shift);
-        onUpdate('workDays', trainer.workDays ? [...trainer.workDays] : []);
-      }
-    }
-  };
 
   const trainerOptions = dispatchers
     .filter((d) => d.id !== dispatcher.id && !d.isTrainee)
@@ -70,12 +54,17 @@ const DispatcherScheduleSection: React.FC<Props> = ({ dispatcher, dispatchers, o
         })}
       </div>
 
+      {isFollowTrainer ? (
+        <p className="editor-hint">Follows trainer’s schedule</p>
+      ) : !dispatcher.workDays?.length && (
+        <p className="editor-hint">Available every day</p>
+      )}
       <div className="training-controls">
         <label className="checkbox-row">
           <input
             type="checkbox"
             checked={dispatcher.isTrainee ?? false}
-            onChange={handleTraineeChange}
+            onChange={(e) => onUpdate('isTrainee', e.target.checked)}
           />
           <span>Trainee</span>
         </label>
@@ -102,7 +91,7 @@ const DispatcherScheduleSection: React.FC<Props> = ({ dispatcher, dispatchers, o
               <input
                 type="checkbox"
                 checked={dispatcher.followTrainerSchedule ?? false}
-                onChange={handleFollowTrainerChange}
+                onChange={(e) => onUpdate('followTrainerSchedule', e.target.checked)}
                 disabled={!dispatcher.traineeOf}
               />
               <span>Follow trainer schedule</span>

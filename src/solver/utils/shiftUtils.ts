@@ -1,16 +1,17 @@
 import { Day, TimeSlot, timeSlots, days } from '../../constants';
+import type { WeekEdges } from '../solverTypes';
 import { ExtendedDispatcher } from '../../appTypes';
 
 /**
  * Define shift time slots for each shift letter
  */
 export const SHIFT_SLOTS: Record<string, TimeSlot[]> = {
-  A: ['0330-0530','0530-0730','0730-0930','0930-1130','1130-1330'],
-  B: ['0730-0930','0930-1130','1130-1330','1330-1530','1530-1730'],
-  C: ['1130-1330','1330-1530','1530-1730','1730-1930','1930-2130'],
-  D: ['1330-1530','1530-1730','1730-1930','1930-2130','2130-2330'],
-  E: ['1730-1930','1930-2130','2130-2330','2330-0130','0130-0330'],
-  F: ['2130-2330','2330-0130','0130-0330','0330-0530','0530-0730'],
+  A: ['0330-0530', '0530-0730', '0730-0930', '0930-1130', '1130-1330'],
+  B: ['0730-0930', '0930-1130', '1130-1330', '1330-1530', '1530-1730'],
+  C: ['1130-1330', '1330-1530', '1530-1730', '1730-1930', '1930-2130'],
+  D: ['1330-1530', '1530-1730', '1730-1930', '1930-2130', '2130-2330'],
+  E: ['1730-1930', '1930-2130', '2130-2330', '2330-0130', '0130-0330'],
+  F: ['2130-2330', '2330-0130', '0130-0330', '0330-0530', '0530-0730'],
 };
 
 /**
@@ -29,8 +30,6 @@ export function isSlotInShift(dispatcher: ExtendedDispatcher, slot: TimeSlot): b
   const shiftSlots = SHIFT_SLOTS[dispatcher.shift];
   return shiftSlots ? shiftSlots.includes(slot) : true;
 }
-
-// Removed unused helper exports: getShiftsForSlot, isValidShift, getShiftSlots
 
 /**
  * Returns the previous day in the week (Monday -> Sunday, etc.)
@@ -70,15 +69,21 @@ export function isEligibleOnDayForSlot(
   dispatcher: ExtendedDispatcher,
   day: Day,
   slot: TimeSlot,
-  trainer?: ExtendedDispatcher
+  trainer?: ExtendedDispatcher,
+  edges?: WeekEdges,
 ): boolean {
   // Resolve effective work days and shift (trainer may override for trainees following trainer schedule)
   let effectiveDays = dispatcher.workDays;
   let effectiveShift = dispatcher.shift as string | undefined;
 
   if (dispatcher.followTrainerSchedule && trainer) {
-    effectiveDays = trainer.workDays ?? effectiveDays;
+    effectiveDays = trainer.workDays;
     effectiveShift = trainer.shift ?? effectiveShift;
+  }
+
+  // A rotation for the new week must not change who worked last Sunday night.
+  if (day === 'Monday' && edges?.previousSundayF && isSpilloverSlotForShift(effectiveShift, slot)) {
+    return edges.previousSundayF.includes(trainer?.id ?? dispatcher.id);
   }
 
   // No workDays set -> available all days
@@ -91,4 +96,15 @@ export function isEligibleOnDayForSlot(
 
   // All other slots (including E-shift 2330-0330 and F-shift 2130-0330) belong to the current day's shift
   return effectiveDays.includes(day);
+}
+
+export function validPreferredTimes(person: ExtendedDispatcher): TimeSlot[] {
+  const eligible = getEligibleSlots(person);
+  return (person.preferredTimeBlocks ?? []).filter((time): time is TimeSlot =>
+    eligible.includes(time as TimeSlot),
+  );
+}
+
+export function shiftStartIndex(shift: string | undefined, day: Day, time: TimeSlot): number {
+  return days.indexOf(day) - Number(isSpilloverSlotForShift(shift, time));
 }

@@ -38,6 +38,8 @@ const DispatcherAddForm: React.FC<Props> = ({
           <span>ID</span>
           <input
             type="text"
+            pattern="[^/]+"
+            title="ID cannot contain a slash"
             autoFocus
             className="roster-input"
             placeholder="e.g. JSMITH"
@@ -59,6 +61,7 @@ const DispatcherAddForm: React.FC<Props> = ({
           <span>Badge</span>
           <input
             type="text"
+            pattern="[0-9]*"
             inputMode="numeric"
             className="roster-input"
             placeholder="Optional"

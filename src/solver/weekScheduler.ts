@@ -1,49 +1,25 @@
-import { days, Day, Schedule, timeSlots } from '../constants';
-import { ExtendedDispatcher } from '../appTypes';
-import { generateScheduleForDay } from './dayScheduler';
-import { ScheduleDay } from './solverTypes';
+import { days, type Schedule } from '../constants';
+import type { ExtendedDispatcher } from '../appTypes';
+import { buildDispatcherLookup } from '../utils/dispatcherLookup';
+import { prepareDay } from './dayScheduler';
+import type { WeekEdges } from './solverTypes';
+import { assignFirstRadio, assignExtraRadio, radioShifts } from './utils/assignmentUtils';
 import { assignUTSlots } from './utils/utAssignmentUtils';
-import { hasAnyAssignments } from './utils/scheduleOps';
-import { applyShiftAwareFallback } from './utils/fallbackUtils';
 
 export async function generateWeeklySchedule(
   current: Schedule,
-  dispatchers: ExtendedDispatcher[]
-): Promise<Schedule> {
-  const newSchedule = {} as Schedule;
-  const lockedUtSlots = new Set<string>();
-
-  // Process each day (each day is cloned, normalized & sanitized inside generateScheduleForDay)
-  for (const day of days) {
-    const daySchedule = await processDaySchedule(day, dispatchers, current[day]);
-    newSchedule[day] = daySchedule;
-
-    // Record surviving pre-locked UT cells so UT matching preserves them
-    for (const slot of timeSlots) {
-      if (daySchedule[slot]['UT'] && daySchedule[slot]['UT'].trim().length > 0) {
-        lockedUtSlots.add(`${day}|${slot}`);
-      }
-    }
-  }
-
-  // Assign at least one UT slot per eligible dispatcher per work week, then extra UT to volunteers
-  assignUTSlots(newSchedule, dispatchers, lockedUtSlots);
-  return newSchedule;
-}
-
-/**
- * Processes scheduling for a single day
- */
-async function processDaySchedule(
-  day: Day,
   dispatchers: ExtendedDispatcher[],
-  currentDaySchedule: ScheduleDay
-): Promise<ScheduleDay> {
-  const solvedDay = await generateScheduleForDay(day, dispatchers, currentDaySchedule);
+  edges: WeekEdges = {},
+): Promise<Schedule> {
+  const schedule = {} as Schedule;
+  const lookup = buildDispatcherLookup(dispatchers, edges);
+  for (const day of days) schedule[day] = prepareDay(day, lookup, current[day]);
 
-  if (!hasAnyAssignments(solvedDay)) {
-    return applyShiftAwareFallback(day, dispatchers, solvedDay);
-  }
-
-  return solvedDay;
+  const shifts = radioShifts(schedule, dispatchers, edges);
+  assignFirstRadio(shifts);
+  // Reserve primary UT before optional radio can exhaust someone's whole week.
+  assignUTSlots(schedule, dispatchers, edges, 'primary');
+  assignExtraRadio(shifts);
+  assignUTSlots(schedule, dispatchers, edges, 'extra');
+  return schedule;
 }

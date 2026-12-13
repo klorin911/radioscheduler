@@ -119,24 +119,24 @@ export default function UpdateModal({
         <div className="update-body">
           {!state ? (
             <p className="update-status-text">
-              In-app updates are only available in the desktop app.
+              Updates require the desktop app.
             </p>
           ) : status === 'checking' ? (
-            <p className="update-status-text">Checking GitHub for the latest release…</p>
+            <p className="update-status-text">Checking for updates…</p>
           ) : status === 'not-available' ? (
             <p className="update-status-text">
-              Radio Scheduler is up to date (v{state.currentVersion}).
+              Up to date.
             </p>
           ) : status === 'idle' ? (
             <p className="update-status-text">
-              Check GitHub Releases to download and install the latest version.
+              Get updates on GitHub.
             </p>
           ) : status === 'available' && release ? (
             <>
               <p className="update-status-text">
                 {canDownload
-                  ? `Version v${release.version} is available to download and install.`
-                  : `Version v${release.version} is available on GitHub, but no installer was found for this platform.`}
+                  ? 'Update available.'
+                  : 'No installer available for this platform.'}
               </p>
               {release.releaseNotes ? (
                 <div className="update-notes" aria-label="Release notes">
@@ -184,11 +184,11 @@ export default function UpdateModal({
             </div>
           ) : status === 'downloaded' ? (
             <p className="update-status-text">
-              Version v{release?.version} has been downloaded and verified. Restart to install it now.
+              Update verified. Restart to install.
             </p>
           ) : status === 'installing' ? (
             <p className="update-status-text">
-              Installing update and restarting Radio Scheduler…
+              Installing and restarting…
             </p>
           ) : null}
 

@@ -13,8 +13,8 @@
   align-items: stretch;
   justify-content: space-between;
   gap: var(--space-4);
-  min-height: 54px;
-  padding: 10px var(--space-4) 0;
+  min-height: 56px;
+  padding: 0 var(--space-4);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
@@ -108,14 +108,14 @@
 }
 
 .btn-primary {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-600);
+  border-color: var(--primary-600);
   color: #ffffff;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-600);
-  border-color: var(--primary-600);
+  background: var(--primary-700);
+  border-color: var(--primary-700);
 }
 
 /* More overflow menu */
@@ -186,7 +186,16 @@
 }
 
 /* Excel export dialog */
-.export-dialog-backdrop {
+.export-dialog-backdrop::backdrop {
+  background: var(--overlay);
+}
+.export-dialog-backdrop[open] {
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  max-width: none;
+  border: 0;
+  color: var(--text);
   position: fixed;
   inset: 0;
   z-index: 1000;
@@ -194,7 +203,7 @@
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: var(--overlay);
+  background: transparent;
 }
 
 .export-dialog {
@@ -448,5 +457,56 @@
     justify-content: flex-start;
     padding-top: 0;
     padding-bottom: var(--space-2);
+  }
+}
+
+.header-toolbar > button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.header-toolbar > button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.save-status {
+  font-size: 12px;
+  color: var(--text-weak);
+}
+.save-error {
+  color: var(--danger-text);
+}
+.export-review {
+  font-size: 13px;
+  color: var(--text-weak);
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .app-header {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .header-toolbar {
+    flex-wrap: wrap;
+    margin: 4px 0;
+  }
+  .mode-switch button,
+  .header-toolbar button {
+    padding: 0 7px;
+  }
+}
+
+@media screen {
+  .app:has(.manage-dispatchers-container) {
+    height: 100dvh;
+  }
+  .app-main:has(.manage-dispatchers-container) {
+    min-height: 0;
+    overflow: auto;
   }
 }

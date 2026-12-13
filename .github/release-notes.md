@@ -2,6 +2,13 @@
 
 This release includes installers and update metadata for in-app auto-updates. For most users, download only the installer for your OS as described below. The other files are used by the app to auto-update itself.
 
+## What's new in 0.2.9
+
+- Excel exports open on the weekly schedule without the extra Chart1 tab. Each daily sheet places TELETYPE in the shaded header directly above its three assignments.
+- Review open slots and conflicts by day, and check availability before assigning a dispatcher.
+- Auto-scheduling prioritizes coverage across eligible shifts and takes channel preferences into account.
+- Search and filter the dispatcher roster, import or export preferences, and rotate work days.
+
 ## Downloads
 
 - macOS (Apple Silicon M1/M2/M3): download the .dmg file named like: Radio-Scheduler-<version>-mac-arm64.dmg. Open the DMG and drag Radio Scheduler to Applications.

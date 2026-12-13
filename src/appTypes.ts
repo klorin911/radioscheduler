@@ -29,7 +29,7 @@ export interface ExtendedDispatcher extends Dispatcher {
   followTrainerSchedule?: boolean;
 
   /**
-   * If true, scheduler will limit dispatcher to exactly one radio slot per day.
+   * All eligible dispatchers get a first radio block when feasible. True opts out of automatic extras.
    * If false or undefined, the dispatcher can receive additional radio slots when available.
    */
   minimumRadioOnly?: boolean;

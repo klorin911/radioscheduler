@@ -1,10 +1,11 @@
 {
   "name": "electron-vite-project",
   "private": true,
-  "version": "0.2.8",
+  "version": "0.2.9",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --test tests/*.test.mjs",
     "clean": "node -e \"const fs=require('fs');['dist','dist-electron','dist_electron'].forEach(d=>{try{fs.rmSync(d,{recursive:true,force:true});}catch{}})\"",
     "prebuild": "npm run clean",
     "build": "tsc && vite build && electron-builder",

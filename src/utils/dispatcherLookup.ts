@@ -1,12 +1,16 @@
+import type { WeekEdges } from '../solver/solverTypes';
 import { ExtendedDispatcher, extractBadgeNumber } from '../appTypes';
 
 export interface DispatcherLookup {
+  edges: WeekEdges;
+  duplicates: Set<string>;
   byId: Map<string, ExtendedDispatcher>;
   byIdentifier: Map<string, ExtendedDispatcher>;
   traineesByTrainerId: Map<string, ExtendedDispatcher[]>;
 }
 
-export function buildDispatcherLookup(dispatchers: ExtendedDispatcher[]): DispatcherLookup {
+export function buildDispatcherLookup(dispatchers: ExtendedDispatcher[], edges: WeekEdges = {}): DispatcherLookup {
+  const duplicates = new Set<string>();
   const byId = new Map<string, ExtendedDispatcher>();
   const byIdentifier = new Map<string, ExtendedDispatcher>();
   const traineesByTrainerId = new Map<string, ExtendedDispatcher[]>();
@@ -19,6 +23,7 @@ export function buildDispatcherLookup(dispatchers: ExtendedDispatcher[]): Dispat
 
   for (const d of dispatchers) {
     if (d.id) {
+      if (byId.has(d.id)) duplicates.add(d.id);
       byId.set(d.id, d);
       byIdentifier.set(d.id, d);
     }
@@ -32,7 +37,11 @@ export function buildDispatcherLookup(dispatchers: ExtendedDispatcher[]): Dispat
     }
   }
 
-  return { byId, byIdentifier, traineesByTrainerId };
+  for (const id of duplicates) {
+    byId.delete(id);
+    byIdentifier.delete(id);
+  }
+  return { byId, byIdentifier, traineesByTrainerId, duplicates, edges };
 }
 
 export function resolveParticipants(

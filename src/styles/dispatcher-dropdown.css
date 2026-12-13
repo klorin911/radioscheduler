@@ -1,152 +1,164 @@
-.dispatcher-dropdown {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.dropdown-button {
+button.dropdown-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   width: 100%;
   height: 100%;
   min-height: var(--row-schedule);
-  padding: 0 8px 0 10px;
+  text-align: left;
+  padding: 0 9px;
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text);
   font-size: 14px;
+  font-weight: 550;
+  letter-spacing: 0.015em;
+}
+.cell-id {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cell-symbol {
+  color: var(--warning-text);
+  font-size: 12px;
+  margin-left: auto;
+}
+.adjustment .cell-symbol {
+  flex-shrink: 0;
+  color: #8da9c6;
+}
+.picker-reason.adjustment,
+.tooltip-status.info {
+  color: var(--text-weak);
   font-weight: 400;
-  line-height: 1.2;
-  cursor: pointer;
+}
+.conflict .cell-symbol {
+  margin: 0;
+  color: var(--danger-text);
+  font-weight: 800;
+}
+.dropdown-button.conflict {
+  box-shadow: inset 0 0 0 1px #de6666;
+  background: #ef444410;
+}
+.dropdown-button.open {
+  background: #ef444409;
+  color: var(--danger-text);
+}
+.add-cell {
+  font-size: 17px;
+  font-weight: 400;
+  opacity: 0;
+}
+.open .add-cell,
+.utility .add-cell,
+.dropdown-button:is(:hover, :focus) .add-cell {
+  opacity: 0.85;
+}
+.utility .add-cell {
+  color: var(--muted);
+}
+button.dropdown-button:is(:focus, [aria-expanded='true']) {
+  outline: 2px solid #69a5ff;
+  outline-offset: -2px;
+  background: #3b82f61a;
+}
+.picker {
+  position: fixed;
+  z-index: 1300;
+  width: min(396px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 0 4px;
+  border: 1px solid #535963;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.picker-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  text-align: left;
-  transition: background-color 0.1s ease;
+  padding: 0 12px;
+  min-height: 24px;
 }
-
-.dropdown-value {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.picker-heading button {
+  padding: 3px 5px;
+  color: var(--danger-text);
 }
-
-.dropdown-arrow {
-  flex: 0 0 14px;
-  width: 14px;
-  height: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  opacity: 0;
-  transition: opacity 0.1s ease;
+.picker-reason {
+  color: var(--warning-text);
+  padding: 0 12px;
 }
-
-.dropdown-button:hover:not(:disabled),
-.dropdown-button.open {
-  background: var(--surface-hover);
-  border-color: transparent;
+.picker-reason.conflict,
+.hint.group-2 {
+  color: var(--danger-text);
 }
-
-.dropdown-button:hover:not(:disabled) .dropdown-arrow,
-.dropdown-button:focus-visible .dropdown-arrow,
-.dropdown-button.open .dropdown-arrow {
-  opacity: 0.78;
-}
-
-.dropdown-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
-  z-index: 2;
-}
-
-.dropdown-button.filled {
+.picker input {
+  margin: 0 10px;
+  background: var(--bg);
   color: var(--text);
-}
-
-.dropdown-button.empty {
-  color: var(--muted);
-}
-
-/* Validation states: subtle tint + inset hairline */
-.dispatcher-dropdown.error .dropdown-button {
-  background: rgba(239, 68, 68, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.5);
-  color: #fecaca;
-}
-
-.dispatcher-dropdown.error .dropdown-button:hover:not(:disabled),
-.dispatcher-dropdown.error .dropdown-button.open {
-  background: rgba(239, 68, 68, 0.22);
-}
-
-.dispatcher-dropdown.warning .dropdown-button {
-  background: rgba(245, 158, 11, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45);
-  color: #fde68a;
-}
-
-.dispatcher-dropdown.warning .dropdown-button:hover:not(:disabled),
-.dispatcher-dropdown.warning .dropdown-button.open {
-  background: rgba(245, 158, 11, 0.2);
-}
-
-/* Disabled cell */
-.dropdown-button.disabled,
-.dispatcher-dropdown.disabled .dropdown-button {
-  opacity: 0.45;
-  cursor: not-allowed;
-  background: transparent;
-}
-
-.dispatcher-dropdown.disabled .dropdown-arrow {
-  opacity: 0 !important;
-}
-
-/* Portal options overlay */
-.dropdown-options {
-  background: var(--surface);
+  font: inherit;
+  border-radius: 4px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow-y: auto;
-  box-shadow: var(--shadow-soft);
-  padding: 2px 0;
+  padding: 7px 9px;
 }
-
-.dropdown-option {
-  padding: 6px 10px;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--text);
-  transition: background-color 0.08s ease;
+.picker-list {
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-
-.dropdown-option:hover,
-.dropdown-option.highlighted {
+.picker-group {
+  padding: 6px 12px;
+  color: var(--text-weak);
+  font-size: 12px;
+  font-weight: 600;
   background: var(--surface-2);
 }
-
-.dropdown-option.selected {
-  background: rgba(59, 130, 246, 0.18);
-  color: #ffffff;
+.picker-option {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+  align-items: center;
+  border-left: 2px solid transparent;
+  overflow-wrap: anywhere;
 }
-
-.dropdown-option span {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.picker-option b {
+  margin-right: 6px;
 }
-
-.dropdown-option.disabled {
+.picker-option small {
+  color: var(--text-weak);
+  font-size: 12px;
+}
+.picker-option .hint {
+  grid-column: 1/-1;
+}
+.picker-option .group-0 {
+  color: var(--success-text);
+}
+.picker-option .group-2 {
+  color: var(--danger-text);
+}
+.picker-option[aria-disabled='true'] {
   color: var(--muted);
-  cursor: default;
+  cursor: not-allowed;
 }
-
-.dropdown-option.disabled:hover {
-  background: transparent;
+.picker-option[aria-selected='true'] {
+  border-color: var(--primary);
+}
+.picker-option.highlighted,
+.picker-option:hover {
+  background: #3b82f624;
+}
+@media print {
+  .picker,
+  .cell-symbol,
+  .add-cell,
+  .dispatcher-tooltip {
+    display: none !important;
+  }
 }

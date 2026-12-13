@@ -128,10 +128,10 @@ const PreferencesImportPanel: React.FC<Props> = ({
         >
           <div className="import-dropzone-text">
             <span className="import-dropzone-title">
-              {isReading ? 'Reading spreadsheet…' : 'Drop a CSV or Excel (.xlsx) spreadsheet here'}
+              {isReading ? 'Reading spreadsheet…' : 'Drop a CSV or XLSX file'}
             </span>
             <span className="import-dropzone-hint">
-              Matches dispatchers by Badge, ID, or Name. Accepts compact columns or ranked channel/time grids.
+              Matches by badge, ID or name.
             </span>
           </div>
           <div className="import-dropzone-actions">
@@ -196,7 +196,7 @@ const PreferencesImportPanel: React.FC<Props> = ({
                   checked={clearOnBlank}
                   onChange={(e) => setClearOnBlank(e.target.checked)}
                 />
-                <span>Clear existing preferences for blank cells</span>
+                <span>Blank cells clear preferences</span>
               </label>
               <button
                 type="button"
@@ -246,7 +246,7 @@ const PreferencesImportPanel: React.FC<Props> = ({
 
           {preview.changed.length === 0 && (
             <div className="import-empty-note">
-              All matched dispatchers already have these preferences.
+              No changes to apply.
             </div>
           )}
 
